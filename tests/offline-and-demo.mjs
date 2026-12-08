@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const output=path.resolve(root,'../sources/render-frames');fs.mkdirSync(output,{recursive:true});
+const output=path.resolve(root,'tests/results/render-frames');fs.mkdirSync(output,{recursive:true});
 const html=fs.readFileSync(path.resolve(root,'Bloxd-Studio.html'),'utf8');
 const browser=await launch({args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const context=await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:1,offline:true});
+const context=await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:Number(process.env.STUDIO_TEST_DPR||1),offline:true});
 const page=await context.newPage();const errors=[],network=[];
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});page.on('request',r=>{if(/^https?:/.test(r.url()))network.push(r.url());});
 await page.goto('file://'+path.resolve(root,'Bloxd-Studio.html'));
@@ -14,10 +14,10 @@ await page.waitForFunction(()=>window.STUDIO?.ready,null,{timeout:60000});
 await page.waitForFunction(()=>!document.querySelector('#loader'));
 console.log('PASS standalone loads with network disabled');
 const starter=await page.evaluate(()=>STUDIO.projectData());
-fs.writeFileSync(path.join(root,'Maple-clearing.bloxd.json'),JSON.stringify(starter,null,2));
-await page.screenshot({path:path.resolve(root,'../sources/final-editor.png')});
+fs.writeFileSync(path.join(root,'tests/results/Maple-clearing.bloxd.json'),JSON.stringify(starter,null,2));
+await page.screenshot({path:path.resolve(root,'tests/results/demo-editor.png')});
 await page.evaluate(()=>STUDIO.focusObject(STUDIO.selected));
-await page.screenshot({path:path.resolve(root,'../sources/final-bob-closeup.png')});
+await page.screenshot({path:path.resolve(root,'tests/results/demo-bob-closeup.png')});
 
 // Suspend the first viewport before starting another software-rendered WebGL context.
 await page.evaluate(()=>{window.requestAnimationFrame=()=>0;});
@@ -34,7 +34,7 @@ console.log('PASS opaque sandbox preview renders '+iframeInfo.blocks+' blocks an
 await host.close();
 
 // Deterministic rendered example: 192 frames, exactly eight seconds at 24 fps.
-// The live app still uses real-time MediaRecorder; this fixture uses no wall-clock timing.
+// This standalone fixture samples authored time without wall-clock timing.
 await page.evaluate(data=>STUDIO.loadProject(data),starter);
 await page.evaluate(()=>{window.requestAnimationFrame=()=>0;document.body.classList.add('clean');});
 await page.setViewportSize({width:960,height:540});await page.waitForTimeout(500);

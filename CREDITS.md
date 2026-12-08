@@ -84,6 +84,6 @@ Exact URLs/revisions/hashes and the distinction between unchanged files, extract
 
 ## Local compression
 
-`fflate` 0.8.2 by Arjun Barrett and contributors, **MIT**. The unchanged browser module is vendored as `vendor/fflate.js`; the full license is in `vendor/LICENSE-fflate.txt` and the standalone file. It decompresses the embedded asset bank locally, with no network dependency. https://github.com/101arrowz/fflate
+`fflate` 0.8.3 by Arjun Barrett and contributors, **MIT**. The unchanged browser module is vendored as `vendor/fflate.js`; the full license is in `vendor/LICENSE-fflate.txt` and the standalone file. It decompresses the embedded asset bank locally, with no network dependency. https://github.com/101arrowz/fflate
 
 DracoPy, NumPy and Pillow are build-time tools used to decode source geometry and prepare image data; they are not shipped as runtime binaries. Original compressed GLB files remain available in the package. Decoding source-pack Draco geometry does not add support for arbitrary Draco-compressed user imports in the editor's existing model importer.

@@ -1,3 +1,5 @@
+import {ffmpeg,ffprobe} from './media-tools.mjs';
+import {activeSceneData} from './project-fixture.mjs';
 import {launch,boot} from './browser.mjs';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -71,8 +73,8 @@ try{
  // Real downloadable save/load; reject invalid data without destroying valid work.
  await get(()=>STUDIO.markDirty());check('unsaved indication is visible',await page.locator('#project-status').getAttribute('data-dirty')==='true');
  check('autosave writes an atomic recovery snapshot',await get(()=>STUDIO.saveRecovery()));
- const save=page.waitForEvent('download');await get(()=>document.querySelector('#save-project').click());const d=await save;await d.saveAs(out+'/upgrade-project.bloxd.json');const data=JSON.parse(fs.readFileSync(out+'/upgrade-project.bloxd.json'));
- check('downloaded project is versioned and contains all animation tracks',[3,4].includes(data.version)&&data.camera.keys.length===4&&data.objects.some(o=>o.character?.keys.length>=5)&&data.objects.some(o=>o.character?.detached?.forearmR));
+ const save=page.waitForEvent('download');await get(()=>document.querySelector('#save-project').click());const d=await save;await d.saveAs(out+'/upgrade-project.bloxd.json');const fullData=JSON.parse(fs.readFileSync(out+'/upgrade-project.bloxd.json')),data=activeSceneData(fullData);
+ check('downloaded project is versioned and contains all animation tracks',fullData.version===5&&data.version===4&&data.camera.keys.length===4&&data.objects.some(o=>o.character?.keys.length>=5)&&data.objects.some(o=>o.character?.detached?.forearmR));
  check('save clears the unsaved indicator',await get(()=>!STUDIO.projectDirty));
  await page.reload();await page.waitForFunction(()=>STUDIO?.ready,null,{timeout:90000});await page.waitForFunction(()=>!document.querySelector('#loader'));await get(()=>document.body.classList.add('panel-library','panel-inspector','panel-timeline'));
  await page.setInputFiles('#project-file',out+'/upgrade-project.bloxd.json');await page.waitForFunction(()=>STUDIO.timeline.duration===180);
@@ -93,7 +95,7 @@ try{
  check('actual scene-mode video export uses animation camera and hides editor guides',await get(()=>STUDIO.video.result?.frames===48&&exportCameras.length>=48&&exportCameras.every(c=>c.animation&&!c.guides)));
  const video=page.waitForEvent('download');await page.locator('#video-download').click();await (await video).saveAs(out+'/upgrade-scene-view.webm');
  check('export produces a real nonempty video',fs.statSync(out+'/upgrade-scene-view.webm').size>1000);
- const probe=spawnSync('ffprobe',['-v','error','-count_frames','-show_entries','stream=codec_type,nb_read_frames,width,height','-of','json',out+'/upgrade-scene-view.webm'],{encoding:'utf8'});if(probe.status===0){const streams=JSON.parse(probe.stdout).streams;check('downloaded video decodes all 48 frames at 640×360',streams.some(s=>s.codec_type==='video'&&s.nb_read_frames==='48'&&s.width===640&&s.height===360));}else check('ffprobe available for video verification',false,probe.error?.message||probe.stderr);
+ const probe=spawnSync(ffprobe,['-v','error','-count_frames','-show_entries','stream=codec_type,nb_read_frames,width,height','-of','json',out+'/upgrade-scene-view.webm'],{encoding:'utf8'});if(probe.status===0){const streams=JSON.parse(probe.stdout).streams;check('downloaded video decodes all 48 frames at 640×360',streams.some(s=>s.codec_type==='video'&&s.nb_read_frames==='48'&&s.width===640&&s.height===360));}else check('ffprobe available for video verification',false,probe.error?.message||probe.stderr);
  check('no uncaught browser errors',errors.length===0,errors);
  await page.locator('#export-dialog .dialog-close').click();await get(d=>STUDIO.loadProject(d),data);await get(()=>{STUDIO.frameScene();STUDIO.seek(15);});await wait(500);await page.screenshot({path:out+'/studio-upgrade.png'});
 }catch(e){check('suite completed',false,e.stack);}finally{await browser.close();fs.writeFileSync(out+'/studio-upgrade-report.json',JSON.stringify({checks,errors},null,2));console.log(checks.filter(c=>c.pass).length+'/'+checks.length+' passed');process.exitCode=checks.some(c=>!c.pass)?1:0;}

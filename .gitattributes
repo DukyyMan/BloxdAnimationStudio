@@ -1,0 +1,3 @@
+# Generated standalone bundle contains vendored template-string whitespace.
+# Review source modules instead; do not rewrite literal contents to lint output.
+START-HERE.html linguist-generated=true -whitespace

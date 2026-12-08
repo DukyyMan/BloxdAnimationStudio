@@ -1,6 +1,28 @@
-# Bloxd Studio 4.2
+# Bloxd Studio Plus 5.0
 
-A small, local 3D animation editor with an editable **8-second Maple clearing**. Version 4.0 expands the public game asset library to 1,309 base block names / 4,032 block states, 1,110 item entries and 1,674 source-model choices. It retains reliable video downloads and direct shortest-path motion between saved poses. It includes a local Code Editor and editable command-plan validator for scripts generated externally. Version 2.1’s keyframe fixes, original-color tool textures, manual editing, model imports and MP3 export are retained.
+A local, browser-based Bloxd animation **and filmmaking** studio. Version 5 extends this repository's existing editor with independent scenes, a multitrack film editor, local audiovisual export and scripting API 5.0. Bob, the Maple clearing demo, the original animation/camera timeline, terrain tools, groups, materials, imports, Custom Mesh Editor and single-scene export are retained.
+
+**Working-branch review build — not merged, published or deployed.** The public website below does not automatically include these changes.
+
+## New in 5.0 — from scenes to a finished film
+
+- **Scenes:** create, rename, duplicate, confirmed delete, reorder, preview and thumbnail independent scenes. Scene animation, appearance, world, assets, settings and Code Editor source save together in one version-5 project; old scene projects migrate safely.
+- **Video Editor:** real animated scene clips, reusable source trims, split/move/duplicate/delete, multiselection, snapping, track moves/order/mute/solo, track-local insert/ripple, undo/redo, zoom/scroll and frame transport. Source edits update every reuse; shortened sources hold their last frame rather than silently changing cuts.
+- **Sound and picture:** local music/dialogue/SFX with waveforms, source trim, volume and fades; local video/image layers; microphone capture where supported. **New film video imports are picture only: import their sound separately.**
+- **Titles and effects:** editable titles/subtitles/credits and shapes; actual dissolves, black/white fades and wipes; opacity, brightness, contrast, saturation, exposure, tint and blur in preview and export.
+- **Export film:** genuine feature-detected MP4/H.264 or WebM, native frame timestamps plus a real-time fallback, stereo mix, aspect/resolution/FPS/bitrate controls, progress, cancel and retained results. Preview quality is separate from final resolution. High-resolution options remain hardware-dependent.
+- **Code API 5.0:** expanded scene, appearance/skin/armor, prop/light, material, part-pose, camera, group and settings APIs; registered-method completion, indent formatting and located errors. The interpreter remains restricted; film edits are outside it. Deterministic generation supports more scene data but is **not lossless project serialization**.
+- **Local resource bounds:** one borrowed studio renderer for film, two source runtimes, bounded frame/media/audio caches and chunked offline audio mixing. No cloud rendering, external editor, paid API or key.
+- **Honest mob status:** original geometry and the public BloxdTools Mobs/Skin Poses pages were re-investigated. No verified, redistribution-cleared living-creature rig binary was obtained. No fake animals or guessed rigs were added.
+
+**Start:** open `START-HERE.html`, or run `npm ci && npm start` for the modular app. Author three shots in **Animation Studio / Scenes**, then arrange them in **Video Editor**. Save the editable project JSON before exporting the finished film.
+
+- [Filmmaking guide, shortcuts, limits and source-update policy](FILMMAKING.md)
+- [Implementation, measured export tests and remaining limitations](FILMMAKING-REPORT.md)
+- [Actual scripting API and scene-to-code limitations](CODE-EDITOR.md)
+- [Authentic mob/source/license audit](MOBS.md)
+
+The built-in **Project → Changelog** lists 5.0 as in progress on the review branch. The older release notes below are historical; the guide above describes current behavior.
 
 ## 4.3 — timeline repair, camera visibility, multi-object editing and scene-to-code
 
@@ -10,7 +32,7 @@ A small, local 3D animation editor with an editable **8-second Maple clearing**.
 - **Built-in Changelog:** Project menu → **Changelog…** (also in Help). Every update from 2.1 to the current build is recorded with dates, versions, categories and release/development status, with search and category filters. Maintainers must add an entry for every future update — see the changelog policy in the [Modify / rebuild](#modify--rebuild) section below.
 - **Camera modes made obvious:** the viewport toolbar shows **First-person camera / Scene view (camera object)** with an active-mode highlight, plus a **Focus camera** button (also `Shift+F`). In Scene View the animation camera is a cyan, distance-scaled camera body with a lens ring, a forward arrow (viewing direction), an up arrow (orientation) and a frustum of the real camera. The Camera inspector offers separate **Camera object** and **Frustum** show/hide toggles. Clicking the body or **Edit camera** attaches the existing transform handles to the animation camera; moving the editor camera never moves the animation camera; scrubbing/playback moves the visible object.
 - **Multi-object selection:** Ctrl/Shift-click scene objects to add or remove them, Shift-drag from empty space for a rectangle selection, or use the outliner's select-all button (`Ctrl+Shift+A`) / `Escape` to clear. Selected groups get outlines and a shared transform pivot: move preserves spacing, rotate turns every object around the group centre, scale scales the arrangement uniformly without deforming members. Group moves are one undoable step, and **Apply pose/transform** keys the whole group at the playhead as one action. Single-object behavior is unchanged.
-- **Generate Code From Scene:** the Code Editor toolbar has **Generate code from scene** and **Download** buttons. It deterministically converts the actual scene into an editable script for the local scripting API — terrain fill runs, objects with exact ids/transforms, pose/object/camera/sun keys, lighting — with no AI and no network. Features the API cannot express (trees, imports, attachments, armor, held items, Hold easing, skybox, …) are listed honestly as "Not scriptable" instead of being faked. Generate twice from an unchanged scene and the output is byte-identical.
+- **Generate Code From Scene:** the Code Editor toolbar has **Generate code from scene** and **Download** buttons. It deterministically converts the actual scene into an editable script for the local scripting API — terrain fill runs, objects with exact ids/transforms, pose/object/camera/sun keys, lighting — with no AI and no network. In that release, features the API could not express (trees, imports, attachments, armor, held items, Hold easing, skybox, …) are listed honestly as "Not scriptable" instead of being faked. Generate twice from an unchanged scene and the output is byte-identical. **API 5.0 now supports trees/props, attachments, armor, held transforms and Hold; see CODE-EDITOR.md for the current limitations.**
 
 ## 4.2 — save, camera workspace and long timelines
 
@@ -79,7 +101,7 @@ jobs:
 
 </details>
 
-## New in this update: living water, bigger builds, schematics
+## Retained pre-5.0 features: water, terrain, animation and assembly
 
 - **Realistic water.** Water is now a single welded, full-block surface per pond with an animated shader: scrolling wave normals, depth-based color absorption (turquoise shallows → deep blue), Fresnel sky reflection at grazing angles, sun glints and shoreline foam. Waves follow the timeline during playback and explicit timestamps during video export, so renders stay deterministic. Placed water blocks use the same surface.
 - **Bigger builds.** The placement limit is raised from ±50 to ±400 blocks from the center, the camera far plane from 180 to 4,000 units, orbit distance to 600, shadows cover ±70, and fog starts at 160 instead of 30 — distant blocks no longer fade out or vanish. Voxel batches also no longer frustum-cull incorrectly, so off-center builds stay visible from every angle.
@@ -101,9 +123,9 @@ jobs:
 
 ## Open it locally
 
-Double-click **START-HERE.html** in Chrome, Edge or another modern desktop WebGL browser. The separately supplied **Bloxd-Studio-4.0.html** and **Bloxd-Studio.html** are identical. Manual editing assets/libraries are embedded; no install, account, CDN or internet connection is needed for the editor itself.
+Double-click **START-HERE.html** in Chrome, Edge or another modern desktop WebGL browser. The separately supplied **Bloxd-Studio-5.0.html** and **Bloxd-Studio.html** are identical. Manual editing assets/libraries are embedded; no install, account, CDN or internet connection is needed for the editor itself.
 
-The live preview also works. The embedded file viewer may block downloads: **download the HTML and open it in a browser to export or save projects**. There is no automatic persistent save—save a project before closing.
+The live preview also works. The embedded file viewer may block downloads: **download the HTML and open it in a browser to export or save projects**. Idle autosave recovery is local to the current browser/origin; download a project JSON before closing for a portable backup.
 
 ## New in 4.0: the expanded game library
 
@@ -294,7 +316,7 @@ Key source files:
 
 The LGPL MP3 library is replaceable. Its only local changes are an attribution comment and ESM export. Extract `vendor/lamejs-1.2.1-source.tgz`, modify or replace `vendor/lamejs.js`, and run `npm run build` to relink the standalone editor. The full application source is included; no restriction is imposed on reverse engineering for debugging modifications to the LGPL library.
 
-For regression tests, install Chromium with `npx playwright install --with-deps chromium`, start the server above, then run `npm test`. Run `npm run build && npm run test:offline` for file/offline/sandbox checks. `npm run test:video` uses `ffprobe` / `ffmpeg` (QA only) to decode and inspect the actual video downloads. See `TESTED.md` for the actual verified results.
+For the complete current regression matrix, run `npm run test:all` with the server running; this includes the maintained older suites, new film/API tests, a standalone rebuild and offline checks. It writes per-suite logs and JSON under ignored `tests/results/`. `npm run test:filmmaking` runs the focused filmmaking/API acceptance. For regression tests, install Chromium with `npx playwright install --with-deps chromium`, start the server above, then run `npm test`. Run `npm run build && npm run test:offline` for file/offline/sandbox checks. `npm run test:video` uses `ffprobe` / `ffmpeg` (QA only) to decode and inspect the actual video downloads. See `FILMMAKING-REPORT.md` for current results (`TESTED.md` also retains historical reports). `FFMPEG_PATH` / `FFPROBE_PATH` can name QA binaries; optional npm installer packages are detected before falling back to system tools. They are not runtime app dependencies.
 
 ### Changelog policy (required for every update)
 
