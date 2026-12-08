@@ -46,6 +46,7 @@ import { SceneProject, DEFAULT_LIGHT, MAX_PROJECT_BYTES } from './lib/film-proje
 import { FilmSceneRenderer } from './lib/film-scene-renderer.js';
 import { initFilmWorkspace } from './lib/film-workspace.js';
 import { disposeSceneRoots } from './lib/dispose-scene.js';
+import { initThumbnailEditor } from './lib/thumbnail-editor.js';
 import { MOB_AUDIT } from './lib/mob-audit-data.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -2713,8 +2714,9 @@ async function main(){
     const visible=helpers.visible,markerStates=objects.filter(r=>r.character).map(r=>[r.character.markers,r.character.markers.visible]);
     helpers.visible=false;markerStates.forEach(([m])=>m.visible=false);setLightVisualsHidden(true);renderer.render(scene,camera);helpers.visible=visible;markerStates.forEach(([m,v])=>m.visible=v);setLightVisualsHidden(false);
   }
+  const thumbnailEditor=initThumbnailEditor({canvas:$('#thumb-canvas'),dialog:$('#thumbnail-editor')});
   function captureStill(){
-    try{cleanRender();canvas.toBlob(b=>{if(b){download(b,'Maple-clearing.png');toast('Clean PNG frame saved.');}},'image/png');$('#export-dialog').close();}catch(e){toast('Capture failed: '+e.message);}
+    try{cleanRender();const capture=canvas.toDataURL('image/png');$('#export-dialog').close();thumbnailEditor.open(capture).catch(e=>toast('Could not open captured frame: '+e.message));}catch(e){toast('Capture failed: '+e.message);}
   }
   let videoResult=null;
   const videoClips=[];let clipSeq=0;let clipPreviewGuard=null;
