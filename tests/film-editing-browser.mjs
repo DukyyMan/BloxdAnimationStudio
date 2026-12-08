@@ -1,0 +1,44 @@
+// Pointer/keyboard acceptance for the non-destructive film timeline.
+import {launch,boot} from './browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const out='tests/results';fs.mkdirSync(out,{recursive:true});
+const report={date:'2026-12-07',checks:[],errors:[]},browser=await launch(),page=await browser.newPage({viewport:{width:1440,height:1050}});page.on('pageerror',e=>report.errors.push(e.message));
+const v=(fn,arg)=>page.evaluate(fn,arg),near=(a,b)=>Math.abs(a-b)<1/48;
+function check(name,pass,detail){assert.ok(pass,name+' '+JSON.stringify(detail??''));report.checks.push({name,pass:true,detail});console.log('PASS '+name);}
+const clips=()=>v(()=>STUDIO.filmmaking.project.project.film.clips);
+async function focusTimeline(){await page.locator('#film-workspace').focus();}
+async function drag(selector,dx,dy=0){const b=await page.locator(selector).boundingBox();assert.ok(b,selector);await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+dx,b.y+b.height/2+dy,{steps:8});await page.mouse.up();await v(()=>STUDIO.filmmaking.ready());}
+async function field(key,value){const l=page.locator('[data-clip-field="'+key+'"]');await l.fill(String(value));await l.press('Tab');}
+try{
+ await boot(page);await v(async()=>{const {emptyScene,wrapProject,sceneEntry}=await import('/lib/film-project.js'),a=emptyScene('Opening');a.timeline.duration=4;const p=wrapProject(a),b=emptyScene('Closing');b.timeline.duration=4;p.scenes.push(sceneEntry(b));await STUDIO.loadProject(p);await STUDIO.filmmaking.open('film');});
+ await page.locator('[data-source-scene]').first().click();await page.locator('[data-source-scene]').last().click();let c=await clips();const first=c[0].id,second=c[1].id,track=c[0].trackId;
+ check('clicking source-bin items creates sequential live scene clips',c.length===2&&c[0].start===0&&c[1].start===4&&c.every(x=>x.duration===4&&x.in===0));
+ await drag('[data-clip="'+first+'"] .trim-left',35);c=await clips();check('real left-edge trim advances source in and timeline start without destructive edits',near(c[0].in,.5)&&near(c[0].start,.5)&&near(c[0].duration,3.5),c[0]);
+ await drag('[data-clip="'+first+'"] .trim-right',-35);c=await clips();check('real right-edge trim shortens the kept source range',near(c[0].duration,3)&&near(c[0].start,.5)&&near(c[0].in,.5));
+ await focusTimeline();await page.keyboard.press('Control+z');c=await clips();check('film Ctrl+Z undoes only the last trim',near(c[0].duration,3.5)&&near(c[0].in,.5));await page.keyboard.press('Control+Shift+z');
+ await page.locator('#film-snap').uncheck();await page.locator('[data-clip="'+first+'"] b').click();await page.locator('[data-clip="'+second+'"] b').click({modifiers:['Shift']});check('Shift-click creates a real two-clip selection',await v(()=>STUDIO.filmmaking.selected.size===2));
+ const original=await clips();await drag('[data-clip="'+first+'"] b',70);c=await clips();check('dragging a multiselection moves both clips by the same frame-snapped amount',c.every((x,i)=>near(x.start-original[i].start,1))&&near(c[0].in,.5),c.map(x=>[x.start,x.in]));
+ await focusTimeline();await page.keyboard.press('Control+z');c=await clips();check('a multi-clip drag is one undo step',c.every((x,i)=>near(x.start,original[i].start)));
+ await page.locator('#film-add-track').selectOption('video');const newTrack=await v(()=>STUDIO.filmmaking.project.project.film.tracks.find(t=>t.kind==='video'&&t.id!==STUDIO.filmmaking.project.project.film.clips[0].trackId).id);
+ // Click clears selection when the clip was not selected; Escape explicitly resets it.
+ await focusTimeline();await page.keyboard.press('Escape');await page.locator('[data-clip="'+second+'"] b').click();const from=await page.locator('[data-clip="'+second+'"] b').boundingBox(),to=await page.locator('[data-lane="'+newTrack+'"]').boundingBox();await drag('[data-clip="'+second+'"] b',0,to.y+to.height/2-(from.y+from.height/2));
+ c=await clips();check('vertical pointer drag moves a clip onto a compatible video track',c.find(x=>x.id===second).trackId===newTrack);
+ await page.locator('#film-snap').check();const startBefore=c.find(x=>x.id===second).start;await drag('[data-clip="'+second+'"] b',(3.46-startBefore)*70);c=await clips();check('snapping aligns a moved clip with another clip boundary across tracks',near(c.find(x=>x.id===second).start,3.5),c.find(x=>x.id===second).start);
+ await page.locator('#film-time').fill('4.5');await page.locator('#film-time').press('Tab');await focusTimeline();await page.keyboard.press('s');c=await clips();check('S splits at the playhead and preserves the right-hand source offset',c.length===3&&c.some(x=>near(x.start,4.5)&&near(x.in,1))&&c.some(x=>x.id===second&&near(x.duration,1)),c.map(x=>[x.start,x.in,x.duration]));
+ await page.keyboard.press('Control+d');c=await clips();check('Ctrl+D duplicates the selected split group with independent clip IDs',c.length===5&&new Set(c.map(x=>x.id)).size===5);
+ await page.keyboard.press('Delete');check('Delete removes only selected duplicates',(await clips()).length===3);await page.keyboard.press('Control+z');check('Delete is undoable', (await clips()).length===5);await page.keyboard.press('Control+Shift+z');
+ // Native HTML5 bin-to-lane drag exercises the drag-and-drop data transfer.
+ await page.locator('[data-source-scene]').first().dragTo(page.locator('[data-lane="'+track+'"]'),{targetPosition:{x:620,y:25}});c=await clips();check('dragging a source from the bin inserts an editable clip at the drop position',c.length===4&&c.some(x=>x.start>8&&x.trackId===track),c.map(x=>[x.start,x.trackId]));
+ await page.locator('[data-title="subtitle"]').click();await field('text','A local story\nNo cloud needed');await page.locator('[data-clip-field="font"]').selectOption('Georgia');await field('size',38);await page.locator('[data-clip-field="align"]').selectOption('left');await page.locator('#film-properties details').first().locator('summary').click();await field('x',.12);await field('y',.8);
+ check('subtitle text, font, alignment and placement edit the real overlay data',await v(()=>{const c=STUDIO.filmmaking.project.project.film.clips.find(c=>c.kind==='text');return c.text==='A local story\nNo cloud needed'&&c.font==='Georgia'&&c.align==='left'&&c.size===38&&c.x===.12&&c.y===.8;}));
+ // Track-local insert/ripple and zoom must not silently retime other tracks.
+ const prior=await clips();await page.locator('#film-add-mode').selectOption('insert');await page.locator('#film-time').fill('1');await page.locator('#film-time').press('Tab');await page.locator('[data-track-id="'+track+'"] .film-track-name').click();await page.locator('[data-source-scene]').last().click();c=await clips();const otherTracks=prior.filter(x=>x.trackId!==track);check('insert opens a track-local gap while preserving all other tracks',otherTracks.every(old=>c.some(x=>x.id===old.id&&x.start===old.start))&&c.some(x=>x.trackId===track&&x.start===1&&x.duration===4));
+ await page.click('#film-ripple');c=await clips();check('ripple delete closes its own track gap without shifting overlays or other tracks',otherTracks.every(old=>c.some(x=>x.id===old.id&&x.start===old.start)));
+ const times=JSON.stringify(c.map(x=>[x.id,x.start,x.in,x.duration]));await page.locator('#film-zoom').fill('250');await page.locator('#film-zoom').dispatchEvent('input');await page.locator('#film-scroll').evaluate(el=>el.scrollLeft=450);
+ const zoomState=await v(()=>{const s=document.querySelector('#film-scroll');return {scroll:s.scrollLeft,width:s.scrollWidth,client:s.clientWidth,zoom:STUDIO.filmmaking.project.project.film.zoom};});
+ check('zoom and horizontal scrolling change only the timeline view',await v(()=>document.querySelector('#film-scroll').scrollLeft===450&&document.querySelector('#film-scroll').scrollWidth>document.querySelector('#film-scroll').clientWidth)&&times===JSON.stringify((await clips()).map(x=>[x.id,x.start,x.in,x.duration])),zoomState);
+ await focusTimeline();await page.keyboard.press('Home');await page.keyboard.press('ArrowRight');check('frame stepping uses the film editing FPS',await v(()=>Math.abs(STUDIO.filmmaking.project.project.film.playhead-1/STUDIO.filmmaking.project.project.film.fps)<1e-7));
+ const authored=await v(()=>JSON.stringify(STUDIO.filmmaking.project.project.film.clips));await v(async()=>{const d=STUDIO.fullProjectData();await STUDIO.loadProject(d);await STUDIO.filmmaking.open('film');});check('pointer edits, titles and track changes survive a complete project reload',authored===await v(()=>JSON.stringify(STUDIO.filmmaking.project.project.film.clips)));
+ await page.screenshot({path:out+'/film-pointer-editing.png'});check('film interaction tests have no unexpected browser errors',report.errors.length===0,report.errors);report.passed=true;
+}finally{fs.writeFileSync(out+'/film-editing-report.json',JSON.stringify(report,null,2));await browser.close();}

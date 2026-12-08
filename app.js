@@ -1,6 +1,7 @@
+import {sealMaterialBaseline,serializeSceneObject,prepareLoadedMaterials} from './lib/scene-materials.js';
 import * as THREE from 'three';
 import { CameraWorkspace } from './lib/camera-workspace.js';
-import { migrateProject, recoveryStore, MAX_DURATION, PROJECT_VERSION } from './lib/project-format.js';
+import { migrateProject, recoveryStore, MAX_DURATION, PROJECT_VERSION, SCENE_VERSION } from './lib/project-format.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { TransformControls } from './vendor/controls/TransformControls.js';
 import { GLTFExporter } from './vendor/exporters/GLTFExporter.js';
@@ -41,6 +42,10 @@ import { applyMaterialSpec as applySpecToRoot, restoreOriginalMaterials, normali
 import { normalizeAppearance, applyAppearance, appearanceSummary, SKIN_TINTS, tintHex } from './lib/character-look.js';
 import { createMeshEditor, extractMeshParts } from './lib/mesh-editor.js';
 import { listMeshAssets, saveMeshAsset, deleteMeshAsset, meshStorageEstimate } from './lib/mesh-assets.js';
+import { SceneProject, DEFAULT_LIGHT, MAX_PROJECT_BYTES } from './lib/film-project.js';
+import { FilmSceneRenderer } from './lib/film-scene-renderer.js';
+import { initFilmWorkspace } from './lib/film-workspace.js';
+import { disposeSceneRoots } from './lib/dispose-scene.js';
 import { MOB_AUDIT } from './lib/mob-audit-data.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -121,8 +126,9 @@ async function main(){
   let skyboxTex=null,skyboxURL=null;const customBlockTex=new Map();
   // Lens distortion (playback-only) + imported image registry for FX.
   let distKeys=[],distBase=null,distBaseQ=null,particleTexDefault='';
-  const imageAssets=[];
-  const history=[],future=[];
+  const imageAssets=[],knownSkinTextures=new Map();
+  const history=[],future=[],ownedSceneRoots=new Set();
+  let projectManager=null,filmWorkspace=null,renderSuspended=false,suspendedRatio=null,loadingRoots=null;
   let projectDirty=false,projectRevision=0,recoveredRevision=-1,loadingProject=false,recoveryBusy=false;
   function markDirty(){if(loadingProject)return;projectDirty=true;projectRevision++;const el=$('#project-status');if(el){el.textContent='● Unsaved changes';el.dataset.dirty='true';}}
   function markSaved(label='Project saved'){projectDirty=false;const el=$('#project-status');if(el){el.textContent=label;el.dataset.dirty='false';}}
@@ -246,10 +252,10 @@ async function main(){
   const batchIds=new Set();
   function register(root,type,name,extra={}){
     const rec={id:'object-'+(++serial),type,name,root,keys:[],draft:null,rotationMode:'shortest',...extra};root.name=name;root.userData.studioId=rec.id;
-    objectGroup.add(root);objects.push(rec);return rec;
+    objectGroup.add(root);objects.push(rec);ownedSceneRoots.add(root);loadingRoots?.add(root);return rec;
   }
-  function attachRecord(r){if(!objects.includes(r))objects.push(r);objectGroup.add(r.root);selectObject(r);}
-  function detachRecord(r){disposeLightsOf(r.root);objectGroup.remove(r.root);const idx=objects.indexOf(r);if(idx>=0)objects.splice(idx,1);if(state.multi.includes(r)){state.multi=state.multi.filter(x=>x!==r);groupAnchor=null;disposeMultiHelpers();if(gizmo.object===multiProxy)gizmo.detach();}if(selected===r)selectObject(objects.find(o=>o.character)||objects[0]||null);else refreshAll();}
+  function attachRecord(r){if(!objects.includes(r))objects.push(r);if(!r.lightRig?.light.parent)attachManagedLight(r);const a=r.options?.attach,p=a&&objects.find(o=>o.id===a.parent),anchor=a?.part&&p?.character?.joints[a.part]||p?.root;(anchor||objectGroup).add(r.root);selectObject(r);}
+  function detachRecord(r){disposeLightsOf(r.root);r.root.removeFromParent();const idx=objects.indexOf(r);if(idx>=0)objects.splice(idx,1);if(state.multi.includes(r)){state.multi=state.multi.filter(x=>x!==r);groupAnchor=null;disposeMultiHelpers();if(gizmo.object===multiProxy)gizmo.detach();}if(selected===r)selectObject(objects.find(o=>o.character)||objects[0]||null);else refreshAll();}
   // ── Managed dynamic lights ─────────────────────────────────────────────────
   // Every light-producing object owns exactly one LightRig whose config lives in
   // r.options.light: the inspector edits it, project files save it, scrubbing
@@ -2088,7 +2094,7 @@ async function main(){
   addEventListener('dragenter',e=>{if(e.dataTransfer?.types.includes('Files')){e.preventDefault();dragDepth++;$('#drop-overlay').hidden=false;}});
   addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
   addEventListener('dragleave',()=>{dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)$('#drop-overlay').hidden=true;});
-  addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#drop-overlay').hidden=true;if(e.dataTransfer?.files.length)handleFiles(e.dataTransfer.files);});
+  addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#drop-overlay').hidden=true;if(e.dataTransfer?.files.length){if(filmWorkspace?.workspace==='film')filmWorkspace.importMedia([...e.dataTransfer.files]).catch(e=>toast(e.message));else handleFiles(e.dataTransfer.files);}});
   $('#vox-res').oninput=e=>$('#vox-value').textContent=e.target.value;
   $('#voxelize').onclick=()=>{
     const r=selected;if(!r||r.type!=='import')return;toast('Converting model to voxels…');
@@ -2123,12 +2129,14 @@ async function main(){
 
   function setSceneName(name){sceneName=String(name||'Maple clearing').slice(0,80);$('#project-scene-name').firstChild.nodeValue=sceneName;$('#scene-title').firstChild.nodeValue=sceneName;}
 
-  // AI snapshots contain scene metadata, never asset bytes, audio, or credentials.
+  // Local transactional snapshots include skin data for undo. The separate
+  // makeSceneContext adapter only exposes metadata, never image/audio bytes.
   function captureAIScene(){
-    return{serial,sceneName,world:{blocks:[...world.map],size:world.size,seed:world.seed},objects:objects.map(r=>{
+    return{serial,sceneName,sceneInfo:{id:projectManager?.active.id||'active',name:sceneName,scenes:projectManager?.project.scenes.map(s=>s.id===projectManager.project.activeSceneId?{id:s.id,name:sceneName,duration:timeline.duration,fps:timeline.fps}:{id:s.id,name:s.name,duration:s.data.timeline.duration,fps:s.data.timeline.fps})||[]},groups:clone(groups),settings:clone(studioSettings),images:imageAssets.map(a=>({id:a.id,name:a.name})),skyboxURL:!!skyboxURL,customTextures:Object.fromEntries([...customBlockTex.keys()].map(k=>[k,true])),world:{blocks:[...world.map],size:world.size,seed:world.seed},objects:objects.map(r=>{
       const d={id:r.id,type:r.type,name:r.name,transform:transformOf(r.root),options:clone(r.options||{}),rotationMode:r.rotationMode||'shortest',keys:clone(r.keys||[]),draft:r.draft?clone(r.draft):null,animPlaying:!!r.animPlaying,mixerTime:r.mixer?.time||0};
-      if(r.character){const c=r.character;d.character={pose:copyPose(c.displayPose),keys:clone(c.keys),tool:c.tool,held:heldOf(c),preset:c.preset,live:c.live,manual:c.manual,speed:c.speed,markers:c.markers.visible,detached:clone(c.detached||{})};}return d;
-    }),light:clone(light),camera:{keys:clone(camTrack.keys),smooth:camTrack.smooth,view:{position:camera.position.toArray(),target:orbit.target.toArray(),fov:camera.fov}},timeline:{...timeline,playing:false},selection:{id:selected?.id||null,scope:state.scope,joint:state.joint},mode:state.mode};
+      if(r.type==='mesh'&&!d.options.parts){try{d.options.parts=extractMeshParts(r.root);d.generationWarning=r.name+': primitive parts inferred from geometry. Custom UVs, nested pivots and image textures are not guaranteed; keep its project asset.';}catch{}}
+      if(r.character){const c=r.character;d.character={skin:c.skinData||null,armor:clone(c.armor||null),pose:copyPose(c.displayPose),keys:clone(c.keys),tool:c.tool,held:heldOf(c),preset:c.preset,live:c.live,manual:c.manual,speed:c.speed,markers:c.markers.visible,detached:clone(c.detached||{})};}return d;
+    }),light:clone(light),camera:{keys:clone(camTrack.keys),smooth:camTrack.smooth,distortion:clone(distKeys),view:{position:camera.position.toArray(),target:orbit.target.toArray(),quaternion:camera.quaternion.toArray(),fov:camera.fov}},timeline:{...timeline,playing:false},selection:{id:selected?.id||null,scope:state.scope,joint:state.joint},mode:state.mode};
   }
   // Custom meshes are plain three.js groups built from primitive parts. The plan
   // only carries data, so the live scene stays an ordinary, editable object.
@@ -2141,7 +2149,7 @@ async function main(){
       else if(p.kind==='cylinder')geo=new THREE.CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,24);
       else if(p.kind==='cone')geo=new THREE.ConeGeometry(p.radius??.5,p.height??1,24);
       else if(p.kind==='plane')geo=new THREE.PlaneGeometry(...(p.size||[1,1]));
-      else if(p.kind==='faces'){const pos=new Float32Array(p.vertices.flat());geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));const idx=p.faces.flat();if(idx.length%3===0)geo.setIndex(idx);geo.computeVertexNormals();}
+      else if(p.kind==='faces'){const pos=new Float32Array(p.vertices.flat());geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));const idx=p.faces.flatMap(face=>Array.from({length:face.length-2},(_,i)=>[face[0],face[i+1],face[i+2]]).flat());geo.setIndex(idx);geo.computeVertexNormals();}
       else throw new Error('Unknown mesh part: '+p.kind);
       const mat=new THREE.MeshStandardMaterial({color:p.color??0xffffff,roughness:p.roughness??.9,metalness:p.metalness??0,opacity:p.opacity??1,transparent:(p.opacity??1)<1});
       if(p.emissive){mat.emissive=new THREE.Color(p.emissive);mat.emissiveIntensity=1;}
@@ -2150,7 +2158,7 @@ async function main(){
       if(p.position)mesh.position.fromArray(p.position);
       if(p.rotation)mesh.rotation.set(p.rotation[0]*Math.PI/180,p.rotation[1]*Math.PI/180,p.rotation[2]*Math.PI/180);
       if(p.scale!==undefined){if(typeof p.scale==='number')mesh.scale.setScalar(p.scale);else mesh.scale.fromArray(p.scale);}
-      mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+      mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);applySpecToRoot(mesh,p,{textures,imageAssets});sealMaterialBaseline(mesh);
     }
     return group;
   }
@@ -2169,24 +2177,31 @@ async function main(){
     else if(data.type==='tree')root=createTree(!!data.options.autumn);
     else if(data.type==='rock')root=createRock();
     else if(data.type==='lamp')root=makeLamp();
+    else if(data.type==='point-light'||data.type==='spot-light')root=lightMarker(data.type==='spot-light'?'spot':'point');
     else if(data.type==='mesh')root=buildMeshParts(data.options?.parts);
     else throw new Error('AI cannot create this object type.');
     root.name=data.name;root.userData.studioId=data.id;
     const rec={id:data.id,type:data.type,name:data.name,root,character,options:clone(data.options||{}),keys:[],draft:null,rotationMode:data.rotationMode==='spins'?'spins':'shortest'};
-    attachManagedLight(rec);
+    attachManagedLight(rec);ownedSceneRoots.add(root);
     return rec;
   }
   function restoreAIScene(snapshot,registry){
-    setPlaying(false);gizmo.detach();objectGroup.clear();objects.length=0;
+    setPlaying(false);gizmo.detach();for(const r of registry.values())if(!snapshot.objects.some(d=>d.id===r.id))disposeLightsOf(r.root);objectGroup.clear();objects.length=0;
     const attached=new Set();
     for(const d of snapshot.objects){
       const r=registry.get(d.id);if(!r||r.type!==d.type)throw new Error('Scene object could not be restored.');
       r.name=r.root.name=d.name;r.options=clone(d.options||{});r.rotationMode=d.rotationMode==='spins'?'spins':'shortest';r.keys=clone(d.keys||[]);r.draft=d.draft?clone(d.draft):null;r.animPlaying=!!d.animPlaying;
       if(r.mixer){if(r.action)r.action.paused=!r.animPlaying;r.mixer.setTime(d.mixerTime||0);}
       setTransform(r.root,d.transform);
-      if(r.options.visibility!==undefined)r.root.visible=!!r.options.visibility;
-      if(r.options.material)applyObjectMaterial(r.root,r.options.material);
-      if(r.character){const savedApp=normalizeAppearance(r.options.appearance);if(savedApp)applyAppearance(r.character,savedApp);const tint=tintHex(r.options.skin);if(tint!==SKIN_TINTS.default.color&&tintHex(r.options.appearance?.tint)===SKIN_TINTS.default.color)r.character.material.color.setHex(tint);}
+      r.root.visible=r.options.visibility!==false;
+      if(r.options.material)applyObjectMaterial(r.root,r.options.material);else restoreOriginalMaterials(r.root);
+      if(!r.lightRig?.light.parent)attachManagedLight(r);if(r.lightRig)applyRecordLight(r,normalizeLightConfig(r.options.light,r.type==='particles'?r.options.ptype:r.type));
+      if(r.character){const savedApp=normalizeAppearance(r.options.appearance);applyAppearance(r.character,savedApp||{tint:r.options.skin||'default'});wearArmor(r.character,d.character?.armor||savedApp?.armor||null);
+        const skinId=r.options.appearance?.skinAsset,asset=imageAssets.find(a=>a.id===skinId);
+        if(skinId&&!asset?.tex)throw new Error('Skin image asset must be loaded in this scene.');
+        if(asset&&(asset.tex.image.width!==64||asset.tex.image.height!==64))throw new Error('Bob skin assets must be 64 × 64 PNG images.');
+        r.character.material.map=asset?.tex||(d.character?.skin?knownSkinTextures.get(d.character.skin):textures.bob)||textures.bob;r.character.skinData=asset?.url||d.character?.skin||null;r.character.material.needsUpdate=true;
+      }
       if(r.options.attach)attached.add(r.id);
       if(r.character){const c=r.character,a=d.character;if(a.detached&&typeof a.detached==='object')for(const id of Object.keys(JOINTS))setDetached(c,id,Array.isArray(a.detached[id])?a.detached[id]:null);c.keys=clone(a.keys);c.pose=copyPose(a.pose);c.preset=a.preset;c.live=!!a.live;c.manual=a.manual!==false;c.speed=a.speed||1;c.markers.visible=!!a.markers;if(c.tool!==a.tool||!c.mount.children.length&&a.tool!=='none')equip(c,a.tool);setHeld(c,a.held);applyPose(c,c.pose);}
       objects.push(r);if(!attached.has(r.id))objectGroup.add(r.root);
@@ -2196,24 +2211,33 @@ async function main(){
     for(const d of snapshot.objects){const r=registry.get(d.id),a=d.options?.attach;if(!a)continue;const parent=registry.get(a.parent);if(!parent)continue;
       const anchor=a.part&&parent.character?.joints?.[a.part]?parent.character.joints[a.part]:(a.part==='mount'&&parent.character?parent.character.mount:parent.root);
       if(!anchor)continue;anchor.add(r.root);
-      if(a.position)r.root.position.fromArray(a.position);
-      if(a.rotation)r.root.rotation.set(a.rotation[0]*Math.PI/180,a.rotation[1]*Math.PI/180,a.rotation[2]*Math.PI/180);
-      if(a.scale)r.root.scale.fromArray(a.scale);
+      // transform is the authoritative local transform, including explicit
+      // setTransform calls or manual edits after attachment. The attachment
+      // command writes its initial offsets into that transform at compilation.
     }
     serial=Math.max(serial,snapshot.serial);world.map=new Map(snapshot.world.blocks);world.size=snapshot.world.size;world.seed=snapshot.world.seed;world.rebuild();
-    Object.assign(light,clone(snapshot.light));updateLight();syncLightUI();camTrack.keys=clone(snapshot.camera.keys);camTrack.smooth=snapshot.camera.smooth;camTrack.rebuild();
+    groups=clone(snapshot.groups||[]);for(const r of objects)r.groupId=null;syncGroupIds();studioSettings.material={texture:'',smoothness:null,shininess:null,...snapshot.settings?.material};studioSettings.sky={enabled:false,color:'#c5d6d3',...snapshot.settings?.sky};distKeys=clone(snapshot.camera.distortion||[]);applyGlobalMaterialOverrides(objects,studioSettings,{textures,imageAssets});syncSettingsUI();
+    Object.assign(light,clone(DEFAULT_LIGHT),clone(snapshot.light));updateLight();syncLightUI();camTrack.keys=clone(snapshot.camera.keys);camTrack.smooth=snapshot.camera.smooth;camTrack.rebuild();
     Object.assign(timeline,snapshot.timeline,{playing:false});viewOverride=true;setSceneName(snapshot.sceneName);
     const damping=orbit.enableDamping;orbit.enableDamping=false;orbit.update();orbit.enableDamping=damping;
-    setCamera({position:new THREE.Vector3(...snapshot.camera.view.position),target:new THREE.Vector3(...snapshot.camera.view.target),fov:snapshot.camera.view.fov});
+    setCamera({position:new THREE.Vector3(...snapshot.camera.view.position),target:new THREE.Vector3(...snapshot.camera.view.target),fov:snapshot.camera.view.fov,quaternion:snapshot.camera.view.quaternion?new THREE.Quaternion().fromArray(snapshot.camera.view.quaternion):null});
     const picked=objects.find(r=>r.id===snapshot.selection?.id)||objects[0]||null;selectObject(picked,snapshot.selection?.scope||'root',snapshot.selection?.joint||'head');setMode(snapshot.mode||'select');updatePath();refreshAll();syncFov();syncAudioUI();
   }
   function applyAIPlan(result,expected,origin){
     if(recording)throw new Error('Stop video recording before applying scene changes.');
+    for(const r of objects)if(r.character?.skinData)knownSkinTextures.set(r.character.skinData,r.character.material.map);
     const before=captureAIScene();if(JSON.stringify(before)!==expected)throw new Error('The scene changed after review. Validate the plan again before applying.');
     const registry=new Map(objects.map(r=>[r.id,r]));
-    // Prepare all new roots off-scene. Validation/creation failures leave the current scene untouched.
-    for(const d of result.next.objects)if(!registry.has(d.id))registry.set(d.id,createAIRecord(d));
-    try{restoreAIScene(result.next,registry);}catch(e){restoreAIScene(before,registry);throw new Error('Could not apply the plan; previous scene restored. '+e.message);}
+    // Prepare all new roots off-scene. Failed creation/application also releases
+    // their geometry and managed lights, not only the visible scene state.
+    const created=[];
+    try{
+      for(const d of result.next.objects)if(!registry.has(d.id)){const r=createAIRecord(d);registry.set(d.id,r);created.push(r.root);}
+      restoreAIScene(result.next,registry);
+    }catch(e){
+      try{restoreAIScene(before,registry);}finally{disposeSceneRoots(created,objects.map(r=>r.root),imageAssets.map(a=>a.tex));created.forEach(r=>ownedSceneRoots.delete(r));}
+      throw new Error('Could not apply the plan; previous scene restored. '+e.message);
+    }
     const after=captureAIScene(),entry=pushHistory(origin+': '+result.title,()=>restoreAIScene(before,registry),()=>restoreAIScene(after,registry));
     toast(result.stats.commands+' scene commands applied · Undo restores the previous scene');return entry;
   }
@@ -2222,25 +2246,25 @@ async function main(){
   function serializeRecord(r){
     const data={id:r.id,name:r.name,type:r.type,transform:transformOf(r.root),options:r.options||{},rotationMode:r.rotationMode||'shortest'};if(r.draft)data.draft=clone(r.draft);
     if(r.character){const c=r.character;data.character={pose:copyPose(c.displayPose),keys:clone(c.keys),tool:c.tool,held:heldOf(c),preset:c.preset,live:c.live,speed:c.speed,manual:c.manual,skin:c.skinData||null,armor:c.armor||null};if(Object.keys(c.detached||{}).length)data.character.detached=clone(c.detached);}
-    else if(r.type==='import'||r.type==='voxel'||r.type==='image'||r.type==='mesh')data.object=r.root.toJSON();
+    else if(r.type==='import'||r.type==='voxel'||r.type==='image'||r.type==='mesh')data.object=serializeSceneObject(r.root);
     if(!r.character)data.keys=clone(r.keys||[]);if(r.animations?.length){data.animPlaying=!!r.animPlaying;data.mixerTime=r.mixer?.time||0;}return data;
   }
-  function projectData(){return{format:'bloxd-studio',version:PROJECT_VERSION,editorVersion:'4.4.0',editor:{...cameraWorkspace.data(),timeline:{...timelineView,scrollLeft:$('#timeline-scroll').scrollLeft},timelineUI:{height:timelineUI.height,collapsed:timelineUI.collapsed},autoKey:state.autoKey,onion:state.onion,selection:objects.indexOf(selected),scope:state.scope,joint:state.joint,parts:state.parts},sceneName,audio:{...clone(soundtrack.state),preview:$('#preview-audio').checked,includeVideo:$('#record-audio').checked},world:{blocks:[...world.map],size:world.size,seed:world.seed},objects:objects.map(serializeRecord),groups:clone(groups.map(g=>({...g,members:g.members.filter(id=>objects.some(r=>r.id===id))}))).filter(g=>g.members.length),settings:clone(studioSettings),light:clone(light),camera:{keys:clone(camTrack.keys),smooth:camTrack.smooth,distortion:clone(distKeys),view:{position:camera.position.toArray(),target:orbit.target.toArray(),quaternion:camera.quaternion.toArray(),fov:camera.fov}},images:imageAssets.map(a=>({id:a.id,name:a.name,url:a.url})),skybox:skyboxURL,customTextures:Object.fromEntries([...customBlockTex].map(([id,e])=>[id,e.url])),timeline:{...timeline,playing:false}};}
+  function projectData(){return{format:'bloxd-studio',version:SCENE_VERSION,editorVersion:'5.0.0',editor:{...cameraWorkspace.data(),timeline:{...timelineView,scrollLeft:$('#timeline-scroll').scrollLeft},timelineUI:{height:timelineUI.height,collapsed:timelineUI.collapsed},autoKey:state.autoKey,onion:state.onion,selection:objects.indexOf(selected),scope:state.scope,joint:state.joint,parts:state.parts},sceneName,audio:{...clone(soundtrack.state),preview:$('#preview-audio').checked,includeVideo:$('#record-audio').checked},world:{blocks:[...world.map],size:world.size,seed:world.seed},objects:objects.map(serializeRecord),groups:clone(groups.map(g=>({...g,members:g.members.filter(id=>objects.some(r=>r.id===id))}))).filter(g=>g.members.length),settings:clone(studioSettings),light:clone(light),camera:{keys:clone(camTrack.keys),smooth:camTrack.smooth,distortion:clone(distKeys),view:{position:camera.position.toArray(),target:orbit.target.toArray(),quaternion:camera.quaternion.toArray(),fov:camera.fov}},images:imageAssets.map(a=>({id:a.id,name:a.name,url:a.url})),skybox:skyboxURL,customTextures:Object.fromEntries([...customBlockTex].map(([id,e])=>[id,e.url])),timeline:{...timeline,playing:false}};}
   async function recordFromData(data){
     if(!data||!['character','tree','rock','lamp','tool','block','import','voxel','image','particles','mesh','point-light','spot-light'].includes(data.type))throw new Error('Unknown object type.');
     const vec=v=>Array.isArray(v)&&v.length===3&&v.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<1000);
     if(!data.transform||!vec(data.transform.position)||!vec(data.transform.rotation)||!vec(data.transform.scale))throw new Error('Invalid object transform.');
     let r;
     if(data.type==='character'){
-      const cdata=data.character||{},c=createCharacter(String(data.name).slice(0,60));
+      const cdata=data.character||{},c=createCharacter(String(data.name).slice(0,60));loadingRoots?.add(c.root);
       if(cdata.skin){if(!String(cdata.skin).startsWith('data:image/'))throw new Error('Only embedded skin images are supported.');c.material.map=pixelTexture(await new THREE.TextureLoader().loadAsync(cdata.skin));c.skinData=cdata.skin;}
       // Detached parts (v4.1, optional): validated pivots only; older projects have none.
       if(cdata.detached&&typeof cdata.detached==='object')for(const[id,b]of Object.entries(cdata.detached))if(JOINTS[id]&&vec(b))setDetached(c,id,b);
-      const savedApp=normalizeAppearance(data.options?.appearance);if(savedApp)applyAppearance(c,savedApp);
+      const savedApp=normalizeAppearance(data.options?.appearance);if(savedApp){applyAppearance(c,savedApp);if(savedApp.skinAsset){const tex=await imageAssetTexture(savedApp.skinAsset);if(!tex||tex.image.width!==64||tex.image.height!==64)throw new Error('Skin asset must be a local 64 × 64 image.');c.material.map=tex;c.skinData=imageAssets.find(a=>a.id===savedApp.skinAsset).url;}}
       c.pose=copyPose(cdata.pose||neutralPose());c.keys=clone(cdata.keys||[]);c.preset=cdata.preset||'idle';c.live=!!cdata.live;c.speed=cdata.speed??1;c.manual=cdata.manual!==false;applyPose(c,c.pose);equip(c,toolNames.includes(cdata.tool)?cdata.tool:'none');setHeld(c,cdata.held);wearArmor(c,cdata.armor);r=register(c.root,'character',String(data.name).slice(0,60),{character:c,options:clone(data.options||{})});
     }else if(data.type==='import'||data.type==='voxel'||data.type==='image'||data.type==='mesh'){
       for(const image of data.object?.images||[]){const urls=Array.isArray(image.url)?image.url:[image.url];if(urls.some(u=>typeof u==='string'&&!u.startsWith('data:')))throw new Error('Projects must embed their textures, not link to external files.');}
-      const root=await new THREE.ObjectLoader().parseAsync(data.object);r=register(root,data.type,String(data.name).slice(0,60),{animations:root.animations||[]});
+      const root=prepareLoadedMaterials(await new THREE.ObjectLoader().parseAsync(data.object));r=register(root,data.type,String(data.name).slice(0,60),{animations:root.animations||[],options:clone(data.options||{})});
       if(r.animations.length&&(data.animPlaying||data.mixerTime>0)){r.animPlaying=!!data.animPlaying;r.mixer=new THREE.AnimationMixer(root);r.action=r.mixer.clipAction(r.animations[0]);r.action.play();r.mixer.setTime(data.mixerTime||0);r.action.paused=!r.animPlaying;}
     }else{r=addProp(data.type,new THREE.Vector3(),data.options||{});r.name=r.root.name=String(data.name).slice(0,60);
       if(data.type==='particles'&&data.options?.ptex){r.options={...r.options,ptex:String(data.options.ptex).slice(0,40)};const tex=await imageAssetTexture(r.options.ptex);if(tex&&r.emitter)setEmitterTexture(r.emitter,tex);}}
@@ -2264,25 +2288,37 @@ async function main(){
     if(r.lightRig&&data.options?.light)applyRecordLight(r,normalizeLightConfig(data.options.light,data.type));
     return r;
   }
+  function fullProjectData(){return projectManager?projectManager.snapshot():projectData();}
   async function loadProject(data){
+    if(!projectManager)return loadScene(data);
+    if(loadingProject||projectManager.busy||filmWorkspace?.busy||recording||importBusy)throw new Error('Wait for the current scene, import or export to finish.');
+    const wasDirty=projectDirty;
+    // Validate every scene/reference before switching away from existing data.
+    migrateProject(data);
+    try{if(filmWorkspace?.active)await filmWorkspace.open('studio');await projectManager.replace(data,migrateProject);filmWorkspace?.reset();markSaved('Project loaded');}
+    catch(e){if(wasDirty)markDirty();throw e;}
+  }
+  async function loadScene(data){
     if(loadingProject)throw new Error('A project is already loading. Please wait.');
-    const checked=migrateProject(data),backup=projectData(),dirtyBefore=projectDirty;loadingProject=true;
-    try{await loadProjectUnchecked(checked);}catch(error){try{await loadProjectUnchecked(backup);}catch(rollback){console.error('Project rollback failed',rollback);throw new Error(error.message+' Recovery failed; reload your last saved JSON.');}if(dirtyBefore){loadingProject=false;markDirty();}else markSaved();throw error;}finally{loadingProject=false;}
+    const checked=migrateProject(data),backup=projectData(),dirtyBefore=projectDirty;loadingProject=true;loadingRoots=new Set(ownedSceneRoots);
+    try{await loadProjectUnchecked(checked);}catch(error){try{await loadProjectUnchecked(backup);}catch(rollback){console.error('Project rollback failed',rollback);throw new Error(error.message+' Recovery failed; reload your last saved JSON.');}throw error;}finally{loadingProject=false;const live=objects.map(r=>r.root);disposeSceneRoots([...loadingRoots].filter(r=>!live.includes(r)),live);ownedSceneRoots.clear();live.forEach(r=>ownedSceneRoots.add(r));loadingRoots=null;if(dirtyBefore){projectDirty=true;const el=$('#project-status');if(el){el.textContent='Unsaved changes';el.dataset.dirty='true';}}}
   }
   async function loadProjectUnchecked(data){
     data=migrateProject(data);finishInputEdit();
     if(!Array.isArray(data.world?.blocks)||data.world.blocks.length>1500000||!Array.isArray(data.objects)||data.objects.length>1000)throw new Error('Invalid or oversized scene.');
     for(const[k,type]of data.world.blocks){const xyz=String(k).split(',').map(Number);if(xyz.length!==3||xyz.some(n=>!Number.isInteger(n)||Math.abs(n)>260)||!blockDefs[resolveBlock(type)]?.available)throw new Error('Invalid or unavailable terrain data.');}
     if(!data.camera?.keys?.every(k=>Number.isFinite(k.time)&&Number.isFinite(k.fov)&&k.position?.every(Number.isFinite)&&k.target?.every(Number.isFinite)))throw new Error('Invalid camera keys.');
+    for(const a of imageAssets)a.tex?.dispose();
     imageAssets.length=0;
     for(const im of Array.isArray(data.images)?data.images.slice(0,60):[]){if(typeof im?.id==='string'&&typeof im?.url==='string'&&im.url.startsWith('data:image/')&&im.url.length<12e6)imageAssets.push({id:im.id.slice(0,40),name:String(im.name||'Image').slice(0,40),url:im.url,tex:null});}
+    for(const a of imageAssets)await imageAssetTexture(a.id);
     distKeys=(Array.isArray(data.camera?.distortion)?data.camera.distortion:[]).filter(k=>Number.isFinite(k?.time)&&Number.isFinite(k?.amount)).map(k=>({...clone(k),time:clamp(+k.time,0,MAX_DURATION),amount:clamp(+k.amount,0,1)}));
-    const oldObjects=objects.slice(),newObjects=[];batchIds.clear();
+    const oldObjects=objects.slice(),newObjects=[];clearMulti();state.selectedKey=null;state.keySel=emptySelection();state.parts=[];for(const r of oldObjects)disposeLightsOf(r.root);batchIds.clear();
     try{for(const d of data.objects){const rec=await recordFromData(d);if(data.version===1&&d.type==='tool'){const matrix=rec.root.matrix.clone(),stand=addProp('block',new THREE.Vector3(0,.375,0).applyMatrix4(matrix),{block:'log',name:rec.name+' stand'});stand.root.rotation.copy(rec.root.rotation);stand.root.scale.copy(rec.root.scale).multiplyScalar(.75);newObjects.push(stand);rec.root.position.set(0,1.43,0).applyMatrix4(matrix);}newObjects.push(rec);}await soundtrack.loadState(data.audio||{source:'builtin',volume:.7,offset:0,loop:false});}
     catch(e){for(const r of objects.slice())if(!oldObjects.includes(r))detachRecord(r);throw e;}
-    setPlaying(false);releaseNavKeys();gizmo.detach();for(const r of oldObjects){objectGroup.remove(r.root);objects.splice(objects.indexOf(r),1);}
+    setPlaying(false);releaseNavKeys();gizmo.detach();for(const r of oldObjects){r.root.removeFromParent();objects.splice(objects.indexOf(r),1);}
     world.map=new Map(data.world.blocks.map(([key,type])=>[key,resolveBlock(type)]));world.size=data.world.size||18;world.seed=data.world.seed||42;world.rebuild();
-    for(const k of Object.keys(light))if(k in(data.light||{}))light[k]=data.light[k];
+    Object.assign(light,clone(DEFAULT_LIGHT),clone(data.light||{}));
     // Studio settings + groups (v4): defaults keep v1–v3 projects untouched.
     const savedSettings=data.settings&&typeof data.settings==='object'?data.settings:{};
     studioSettings.material={texture:typeof savedSettings.material?.texture==='string'?savedSettings.material.texture:'',smoothness:Number.isFinite(savedSettings.material?.smoothness)?savedSettings.material.smoothness:null,shininess:Number.isFinite(savedSettings.material?.shininess)?savedSettings.material.shininess:null};
@@ -2297,9 +2333,10 @@ async function main(){
     timeline.duration=clamp(+data.timeline?.duration||8,2,MAX_DURATION);timeline.time=clamp(+data.timeline?.time||0,0,timeline.duration);timeline.loop=!!data.timeline?.loop;timeline.cameraEnabled=data.timeline?.cameraEnabled!==false;
     timeline.fps=clamp(Math.round(+data.timeline?.fps||24),1,120);timeline.interpolation=data.timeline?.interpolation||null;
     if(data.camera.view)setCamera({position:new THREE.Vector3().fromArray(data.camera.view.position),target:new THREE.Vector3().fromArray(data.camera.view.target),fov:data.camera.view.fov,quaternion:data.camera.view.quaternion?new THREE.Quaternion().fromArray(data.camera.view.quaternion):null});
+    for(const r of newObjects){r.root.visible=r.options?.visibility!==false;const a=r.options?.attach;if(a){const parent=newObjects.find(x=>x.id===a.parent),anchor=a.part&&parent?.character?.joints[a.part]||parent?.root;if(!anchor)throw new Error('Missing attachment parent.');anchor.add(r.root);}}
     syncGroupIds();purgeEmptyGroups();applyGlobalMaterialOverrides(objects,studioSettings,{textures,imageAssets});updateLight();syncSettingsUI();
     $('#preview-audio').checked=!!data.audio?.preview;$('#record-audio').checked=data.audio?.includeVideo!==false;syncAudioUI();
-    history.length=0;future.length=0;viewOverride=false;setSceneName(data.sceneName);selectObject(newObjects.find(r=>r.character)||newObjects[0]||null);updatePath();refreshAll();syncFov();cameraWorkspace.restore(data.editor);switchCameraMode(data.editor?.cameraMode);Object.assign(timelineView,{pixelsPerSecond:null,autoScroll:true},data.editor?.timeline);if(data.editor?.timelineUI&&Number.isFinite(data.editor.timelineUI.height)){timelineUI.height=Math.max(0,Math.round(data.editor.timelineUI.height));timelineUI.collapsed=!!data.editor.timelineUI.collapsed;applyTimelinePanel(false);}$('#timeline-auto-scroll').checked=timelineView.autoScroll!==false;state.autoKey=!!data.editor?.autoKey;state.onion=data.editor?.onion!==false;$('#auto-key').classList.toggle('active',state.autoKey);$('#onion-skin').checked=state.onion;const chosen=newObjects[data.editor?.selection];if(chosen)selectObject(chosen,data.editor?.scope||'root',data.editor?.joint||'head');if(chosen?.character&&Array.isArray(data.editor?.parts))state.parts=data.editor.parts.filter(p=>JOINTS[p]);refreshTimeline();$('#timeline-scroll').scrollLeft=data.editor?.timeline?.scrollLeft||0;markSaved('Project loaded');toast('Project opened. Continue editing or save a new copy.');
+    history.length=0;future.length=0;viewOverride=false;setSceneName(data.sceneName);selectObject(newObjects.find(r=>r.character)||newObjects[0]||null);updatePath();refreshAll();syncFov();cameraWorkspace.restore(data.editor);switchCameraMode(data.editor?.cameraMode);Object.assign(timelineView,{pixelsPerSecond:null,autoScroll:true},data.editor?.timeline);if(data.editor?.timelineUI&&Number.isFinite(data.editor.timelineUI.height)){timelineUI.height=Math.max(0,Math.round(data.editor.timelineUI.height));timelineUI.collapsed=!!data.editor.timelineUI.collapsed;applyTimelinePanel(false);}$('#timeline-auto-scroll').checked=timelineView.autoScroll!==false;state.autoKey=!!data.editor?.autoKey;state.onion=data.editor?.onion!==false;$('#auto-key').classList.toggle('active',state.autoKey);$('#onion-skin').checked=state.onion;const chosen=newObjects[data.editor?.selection];if(chosen)selectObject(chosen,data.editor?.scope||'root',data.editor?.joint||'head');if(chosen?.character&&Array.isArray(data.editor?.parts))state.parts=data.editor.parts.filter(p=>JOINTS[p]);refreshTimeline();$('#timeline-scroll').scrollLeft=data.editor?.timeline?.scrollLeft||0;disposeSceneRoots(oldObjects.map(r=>r.root),newObjects.map(r=>r.root));for(const r of oldObjects){r.mixer?.stopAllAction();r.mixer?.uncacheRoot(r.root);}knownSkinTextures.clear();
   }
   // ── Object material, light, appearance and group controls (v4.4) ──────────
   let materialEditBefore=null;
@@ -2611,7 +2648,7 @@ async function main(){
   function finishMeshFromEditor({name,parts,assetId}){
     try{
       const root=buildMeshParts(parts);root.name=name;
-      const r=register(root,'mesh',name,{options:{...(assetId?{meshAsset:assetId,meshAssetName:name}:{})}});
+      const r=register(root,'mesh',name,{options:{parts:clone(parts),...(assetId?{meshAsset:assetId,meshAssetName:name}:{})}});
       r.root.position.copy(spawnPosition());
       added(r);showInspector('object');
       loadMeshAssetsCache(true);
@@ -2622,7 +2659,7 @@ async function main(){
     if(!asset?.parts?.length){toast('That mesh asset is empty.');return;}
     try{
       const root=buildMeshParts(structuredClone(asset.parts));root.name=asset.name;
-      const r=register(root,'mesh',asset.name,{options:{meshAsset:asset.id,meshAssetName:asset.name}});
+      const r=register(root,'mesh',asset.name,{options:{parts:clone(asset.parts),meshAsset:asset.id,meshAssetName:asset.name}});
       r.root.position.copy(spawnPosition());
       added(r);touchClosePanels();showInspector('object');
       toast('Placed saved mesh "'+asset.name+'" as one object.');
@@ -2632,14 +2669,14 @@ async function main(){
   $('#new-custom-mesh').onclick=()=>openMeshEditor();
   $('#mesh-editor-dialog').addEventListener('close',()=>{meshEditor?.dispose();meshEditor=null;});
 
-  $('#save-project').onclick=()=>{try{if(loadingProject||importBusy)throw new Error('Wait for the project or model to finish loading before saving.');applyPendingEdits();const data=migrateProject(projectData());download(new Blob([JSON.stringify(data)],{type:'application/json'}),safeName(sceneName)+'.bloxd.json');markSaved('Project downloaded');toast('Project downloaded. Keep the JSON file to continue later.');}catch(e){toast('Could not save: '+e.message);}};
-  $('#open-project').onclick=()=>$('#project-file').click();$('#project-file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(projectDirty&&!confirm('Discard unsaved changes and load this project?'))return;if(file.size>40e6)throw new Error('Project is too large (40 MB limit).');await loadProject(JSON.parse(await file.text()));}catch(err){toast('Could not open project: '+err.message);}finally{e.target.value='';}};
+  $('#save-project').onclick=()=>{try{if(loadingProject||importBusy)throw new Error('Wait for the project or model to finish loading before saving.');applyPendingEdits();const data=fullProjectData();migrateProject(data);const file=new Blob([JSON.stringify(data)],{type:'application/json'});if(file.size>MAX_PROJECT_BYTES)throw new Error('Project exceeds the 180 MB portable-file limit. Remove unused media or use smaller assets before downloading.');download(file,safeName(projectManager?.project.name||sceneName)+'.bloxd.json');markSaved('Project downloaded');toast('Project downloaded. Keep the JSON file to continue later.');}catch(e){toast('Could not save: '+e.message);}};
+  $('#open-project').onclick=()=>$('#project-file').click();$('#project-file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(projectDirty&&!confirm('Discard unsaved changes and load this project?'))return;if(file.size>MAX_PROJECT_BYTES)throw new Error('Project is too large (180 MB portable-file limit).');await loadProject(JSON.parse(await file.text()));}catch(err){toast('Could not open project: '+err.message);}finally{e.target.value='';}};
 
-  $('#save-project-as').onclick=()=>{const name=prompt('Name the downloaded project copy:',sceneName+' copy');if(!name?.trim())return;setSceneName(name.trim());$('#save-project').click();};
+  $('#save-project-as').onclick=()=>{const name=prompt('Name the downloaded project copy:',(projectManager?.project.name||sceneName)+' copy');if(!name?.trim())return;if(projectManager)projectManager.project.name=name.trim().slice(0,100);else setSceneName(name.trim());$('#save-project').click();};
   async function saveRecovery(){
-    if(loadingProject||recoveryBusy||importBusy||gizmo.dragging||recording||timeline.playing||!projectDirty||recoveredRevision===projectRevision)return false;
+    if(loadingProject||projectManager?.busy||filmWorkspace?.busy||recoveryBusy||importBusy||gizmo.dragging||recording||timeline.playing||!projectDirty||recoveredRevision===projectRevision)return false;
     recoveryBusy=true;const revision=projectRevision;
-    try{const data=projectData();await recoveryStore('write',data);recoveredRevision=revision;$('#restore-recovery').disabled=false;$('#recovery-status').textContent='Recovery saved '+new Date().toLocaleTimeString()+' · JSON download is your portable save';return true;}
+    try{const data=fullProjectData();await recoveryStore('write',data);recoveredRevision=revision;$('#restore-recovery').disabled=false;$('#recovery-status').textContent='Recovery saved '+new Date().toLocaleTimeString()+' · JSON download is your portable save';return true;}
     catch(e){$('#recovery-status').textContent='Autosave failed: '+e.message+' · Download a project JSON.';return false;}finally{recoveryBusy=false;}
   }
   setInterval(saveRecovery,15000);
@@ -2647,8 +2684,8 @@ async function main(){
   $('#restore-recovery').onclick=async()=>{try{if(projectDirty&&!confirm('Discard unsaved changes and restore the autosave?'))return;const r=await recoveryStore('read');if(!r)throw new Error('No autosave is available in this browser.');await loadProject(r.project);markDirty();toast('Autosave restored. Save a JSON copy to keep it.');}catch(e){toast('Could not restore autosave: '+e.message);}};
   addEventListener('beforeunload',e=>{if(projectDirty){e.preventDefault();e.returnValue='';}});
   // Conservative dirty tracking also covers controls that do not produce undo entries.
-  document.addEventListener('input',e=>{if(!e.target.matches('#project-file,#asset-search')&&!e.target.closest('#shortcuts-dialog,#code-dialog,#prompt-dialog'))markDirty();});
-  document.addEventListener('change',e=>{if(!e.target.matches('#project-file')&&!e.target.closest('#shortcuts-dialog'))markDirty();});
+  document.addEventListener('input',e=>{if(!e.target.closest('#filmmaking')&&!e.target.matches('#project-file,#asset-search')&&!e.target.closest('#shortcuts-dialog,#code-dialog,#prompt-dialog'))markDirty();});
+  document.addEventListener('change',e=>{if(!e.target.closest('#filmmaking')&&!e.target.matches('#project-file')&&!e.target.closest('#shortcuts-dialog'))markDirty();});
   canvas.addEventListener('pointerup',()=>{if(orbitDragging)markDirty();});
   orbit.addEventListener('end',markDirty);cameraWorkspace.orbit.addEventListener('end',markDirty);
 
@@ -3275,7 +3312,7 @@ async function main(){
   };
   // Actions that never call preventDefault when they decline (so native copy/paste keeps working).
   const SOFT_ACTIONS=new Set(['edit.copy','edit.paste','edit.confirm']);
-  function shortcutBlocked(){return isTypingTarget(document.activeElement)||$$('dialog').some(d=>d.open);}
+  function shortcutBlocked(){return renderSuspended||isTypingTarget(document.activeElement)||$$('dialog').some(d=>d.open);}
   addEventListener('keydown',e=>{
     if(e.isComposing||shortcutBlocked())return;
     // A focused toolbar button would also "click" on Space keyup; the shortcut owns Space instead.
@@ -3363,7 +3400,7 @@ async function main(){
 
   function resize(){
     const width=viewport.clientWidth,height=viewport.clientHeight;if(!width||!height)return;
-    if(!recording){renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();cameraWorkspace.editor.aspect=width/height;cameraWorkspace.editor.updateProjectionMatrix();}
+    if(!recording&&!renderSuspended){renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();cameraWorkspace.editor.aspect=width/height;cameraWorkspace.editor.updateProjectionMatrix();}
     $('#viewport-size').textContent=`${canvas.width} × ${canvas.height}`;
   }
   new ResizeObserver(()=>{const bar=$('.viewport-toolbar');$('.viewport-label').style.top=(bar.offsetTop+bar.offsetHeight+9)+'px';}).observe($('.viewport-toolbar'));
@@ -3373,7 +3410,7 @@ async function main(){
   updateLight();syncLightUI();syncAudioUI();selectObject(bob);showInspector('object');refreshAll();syncFov();historyUI();
   const clock=new THREE.Clock();let timeSinceStart=0,waterClock=0;
   function animate(){
-    requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.25);frames++;if(recording||(!timeline.playing&&($('#code-dialog').open||$('#prompt-dialog').open)))return;timeSinceStart+=dt;waterClock=timeline.playing?timeline.time:waterClock+dt;setWaterTime(waterClock);if(!timeline.playing)updateAssetAnimations(timeSinceStart);
+    requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.25);frames++;if(renderSuspended||loadingProject||recording||(!timeline.playing&&($('#code-dialog').open||$('#prompt-dialog').open)))return;timeSinceStart+=dt;waterClock=timeline.playing?timeline.time:waterClock+dt;setWaterTime(waterClock);if(!timeline.playing)updateAssetAnimations(timeSinceStart);
     if(timeline.playing){
       const now=performance.now();timeline.time+=Math.max(0,(now-playbackLast)/1000);playbackLast=now;
       if(timeline.time>=timeline.duration){
@@ -3450,7 +3487,7 @@ async function main(){
   // user's choice on every visit), only fall back to the choice dialog.
   if(savedDevice)applyDevice(savedDevice,true);else openDeviceDialog();
   // Public debug API is also used by the real-browser regression suite.
-  window.STUDIO={THREE,interpolateRotation,scene,camera,cameraWorkspace,switchCameraMode,editAnimationCamera,renderer,orbit,gizmo,world,objects,camTrack,timeline,light,state,blockDefs,toolNames,
+  window.STUDIO={fullProjectData,THREE,interpolateRotation,scene,camera,cameraWorkspace,switchCameraMode,editAnimationCamera,renderer,orbit,gizmo,world,objects,camTrack,timeline,light,state,blockDefs,toolNames,
     video:{start:startRecording,cancel:stopRecording,get result(){return videoResult;},get busy(){return!!recording;}},
     get selected(){return selected;},get frames(){return frames;},get ready(){return frames>2;},get recording(){return!!recording;},catalog,itemDefs,getBlockPrototype,
     select:selectObject,setMode,setScope,selectedTarget,selectTerrainBlock,addProp,sceneHit,soundtrack,seek,setPlaying,updateLight,addPoseKey,addCameraKey,projectData,loadProject,parseModel,voxelise,equip,applyPose,neutralPose,presetPose,
@@ -3471,12 +3508,29 @@ async function main(){
     bob:{openDialog:openBobDialog,add:addBob},
     meshEditor:{open:openMeshEditor,finish:finishMeshFromEditor,assets:()=>meshAssetsCache.slice(),refresh:refreshMeshAssetsCache,addAsset:addMeshAssetToScene,extract:extractMeshParts},
     fill:{state:state.fill,toggle:toggleFill,commit:commitFill,box:fillBox,resolvePlane,cancel:cancelFill,get drag(){return fillDrag;},preview:fillPreview}};
-  const codeCatalog={blocks:Object.entries(blockDefs).filter(([id,d])=>d.available).map(([id,d])=>({id,label:d.label,root:d.root,solid:d.solid,surfaceHeight:d.surfaceHeight})),blockAliases:catalog.blockAliases,tools:toolNames.slice(),inventoryTools:catalog.itemOrder.filter(n=>itemDefs[n].available&&itemDefs[n].kind==='item'),sourceModels:catalog.sourceModels.map(m=>m.asset),lights:clone(LIGHTS),textures:Object.keys(assetData.textures||{}).slice(0,1200)};
+  const codeCatalog={blocks:Object.entries(blockDefs).filter(([id,d])=>d.available).map(([id,d])=>({id,label:d.label,root:d.root,solid:d.solid,surfaceHeight:d.surfaceHeight})),blockAliases:catalog.blockAliases,tools:toolNames.slice(),inventoryTools:catalog.itemOrder.filter(n=>itemDefs[n].available&&itemDefs[n].kind==='item'),sourceModels:catalog.sourceModels.map(m=>m.asset),lights:clone(LIGHTS),textures:Object.keys(textures)};
   const codeBridge={catalog:codeCatalog,snapshot:captureAIScene,apply:applyAIPlan,
-    generateSceneCode:()=>generateSceneCode({snapshot:captureAIScene(),catalog:codeCatalog,cameraKeys:clone(camTrack.keys),cameraSmooth:camTrack.smooth,sunKeys:clone(light.keys||[]),timelineState:{duration:timeline.duration,fps:timeline.fps,loop:timeline.loop},editorVersion:'4.4.0'}),
+    generateSceneCode:()=>generateSceneCode({snapshot:captureAIScene(),catalog:codeCatalog,cameraKeys:clone(camTrack.keys),cameraSmooth:camTrack.smooth,sunKeys:clone(light.keys||[]),timelineState:{duration:timeline.duration,fps:timeline.fps,loop:timeline.loop,cameraEnabled:timeline.cameraEnabled},editorVersion:'5.0.0'}),
+    onSourceChange:()=>markDirty(),
     sceneFileName:()=>safeName(sceneName).replace(/\s+/g,'-').toLowerCase()||'bloxd-scene',
     prepare:()=>{if(recording){toast('Stop recording first.');return false;}finishInputEdit();setPlaying(false);return true;}};
   window.STUDIO.code=initCodeStudio(codeBridge);
+  projectManager=new SceneProject({
+    capture:projectData,load:loadScene,rename:setSceneName,changed:markDirty,
+    script:()=>$('#code-source').value,setScript:source=>{window.STUDIO.code.setSource?.(source);},
+    prepare:()=>{finishInputEdit();setPlaying(false);applyPendingEdits();soundtrack.stopPreview();},
+    blocked:()=>!!recording||importBusy||!!filmWorkspace?.busy
+  });
+  projectManager.active.script=$('#code-source').value;
+  const sceneRenderer=new FilmSceneRenderer(renderer,{baseBlockMaps:id=>customBlockTex.get(id)?.orig||null});
+  filmWorkspace=initFilmWorkspace({project:projectManager,sceneRenderer,bridge:{
+    prepare:()=>{finishInputEdit();setPlaying(false);applyPendingEdits();soundtrack.stopPreview();setNavMode(false);},
+    suspend:()=>{if(!renderSuspended)suspendedRatio=renderer.getPixelRatio();renderSuspended=true;},
+    resume:()=>{renderSuspended=false;renderer.setPixelRatio(suspendedRatio||Math.min(devicePixelRatio,1.75));suspendedRatio=null;updateLight();resize();},
+    changed:markDirty,toast,
+    timing:async(duration,fps)=>{timeline.duration=duration;timeline.fps=fps;timeline.time=Math.min(timeline.time,duration);refreshAll();markDirty();}
+  }});
+  window.STUDIO.filmmaking=filmWorkspace;
   const prompts=initPromptBuilder(codeBridge.catalog);
   initTours({prompts,code:window.STUDIO.code,syncDock,resize});
   // Plan compiler shared with the Code Editor (no separate UI): exposed for catalog regression checks.

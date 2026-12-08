@@ -1,3 +1,11 @@
+# Current filmmaking review — 5.0.0 (7 December 2026)
+
+See **[FILMMAKING-REPORT.md](FILMMAKING-REPORT.md)** for current implementation/test status, real decoded audiovisual output, measured cue timing, codec limitations and the maintained full regression matrix. Run `npm run test:all` to reproduce it (local app server, Chromium and QA ffmpeg/ffprobe required). Tests write their artifacts under ignored `tests/results/`; no generated test videos are checked into Git.
+
+The reports below describe earlier builds. They are retained as historical evidence, not assertions that every earlier test ran against 5.0 without fixture updates. Version-5 save-envelope assertions and the current version/changelog expectations have been updated explicitly; behavior regressions remain tested.
+
+---
+
 # Development branch check: v4.1 features (21 November 2026)
 
 Run in a sandbox with Chromium and software WebGL (about 2–27 fps). These results are not from a release.

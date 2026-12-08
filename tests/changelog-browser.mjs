@@ -18,7 +18,7 @@ assert.ok(heads.length>=5,'several updates are listed: '+heads.length);
 const dates=heads.map(h=>h.date);
 const times=heads.map(h=>h.date==='Date not recorded'?NaN:Date.parse(h.date));
 for(let i=1;i<heads.length;i++)if(!Number.isNaN(times[i])&&!Number.isNaN(times[i-1]))assert.ok(times[i]<=times[i-1],'entries are newest first');
-assert.ok(heads[0].version==='v4.3.0','the newest update comes first');
+assert.ok(heads[0].version==='v5.0.0','the newest update comes first');
 assert.ok(heads.every(h=>h.status),'every entry shows release/development status');
 results.entries=heads.map(h=>h.version);
 // Expand/collapse: first entry open by default, clicking toggles.

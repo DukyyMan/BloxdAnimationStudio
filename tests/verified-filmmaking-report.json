@@ -1,0 +1,226 @@
+{
+  "date": "2026-12-07",
+  "appVersion": "5.0.0",
+  "projectEnvelopeVersion": 5,
+  "scenePayloadVersion": 4,
+  "scriptAPIVersion": "5.0",
+  "status": "review branch; not merged, published or deployed",
+  "environment": {
+    "browser": "158.0.8127.0",
+    "node": "v22.22.3",
+    "softwareWebGL": true,
+    "testDPR": ".5"
+  },
+  "newBrowserChecks": {
+    "threeSceneFilm": {
+      "passed": 36,
+      "total": 36,
+      "uncaughtErrors": []
+    },
+    "compositorAndCodecs": {
+      "passed": 19,
+      "total": 19,
+      "uncaughtErrors": []
+    },
+    "liveScriptAPI": {
+      "passed": 20,
+      "total": 20,
+      "uncaughtErrors": []
+    },
+    "pointerEditing": {
+      "passed": 21,
+      "total": 21,
+      "uncaughtErrors": []
+    }
+  },
+  "maintainedRegressionGroups": {
+    "pureAndExtended": {
+      "passed": true,
+      "suites": [
+        "reference-check",
+        "schema-check",
+        "script-reference",
+        "code-studio-unit",
+        "v41-unit",
+        "project-format",
+        "features-v5-unit",
+        "anim-clips-smoke",
+        "armor-smoke",
+        "bloxdschem-smoke",
+        "cinematic-build-smoke",
+        "fx-smoke",
+        "prefabs-smoke",
+        "render-dist-smoke",
+        "terrain-brush-smoke",
+        "terrain-gen-smoke",
+        "video-editor-smoke",
+        "voxelforge-codec-smoke",
+        "script-v5-unit",
+        "filmmaking-unit",
+        "browser-smoke",
+        "camera-object-browser",
+        "changelog-browser",
+        "final-integration-browser",
+        "multi-object-browser",
+        "scene-to-code-browser",
+        "timeline-panel-browser"
+      ]
+    },
+    "legacy": {
+      "passed": true,
+      "suites": [
+        "reference-check",
+        "schema-check",
+        "script-reference",
+        "studio",
+        "refinements",
+        "keyframe-fix",
+        "code-studio-browser",
+        "workspace-upgrade-browser",
+        "video-motion",
+        "catalog",
+        "workflow-browser",
+        "v41-features-browser",
+        "studio-upgrade-browser",
+        "timeline-density-browser",
+        "features-v5-browser"
+      ]
+    },
+    "offline": {
+      "passed": true,
+      "checks": 20,
+      "remoteRequests": 0,
+      "policyNotices": [],
+      "standaloneFilm": "{\"scenes\":2,\"clips\":3,\"version\":5,\"bytes\":9462,\"frames\":6,\"format\":\"webm\"}",
+      "sampledDemoFrames": 192
+    }
+  },
+  "nativeFilmExport": {
+    "format": "webm",
+    "method": "frames",
+    "hasAudio": true,
+    "bytes": 555780,
+    "duration": 4,
+    "frames": 48,
+    "file": "tests/results/three-scene-film.webm",
+    "videoCodec": "vp9",
+    "audioCodec": "opus",
+    "decoded": true,
+    "levels": {
+      "silent": 0,
+      "music": 0.12610533690636194,
+      "cue": 0.47264139186985055,
+      "after": 0.1258120558692284
+    },
+    "cueStart": 1.9949999999999959
+  },
+  "additionalExports": [
+    {
+      "name": "film-vertical",
+      "file": "tests/results/film-vertical.webm",
+      "format": "webm",
+      "method": "frames",
+      "audio": true,
+      "streams": [
+        {
+          "type": "video",
+          "codec": "vp9",
+          "width": 180,
+          "height": 320
+        },
+        {
+          "type": "audio",
+          "codec": "opus",
+          "channels": 2
+        }
+      ],
+      "duration": "0.520000"
+    },
+    {
+      "name": "film-square",
+      "file": "tests/results/film-square.webm",
+      "format": "webm",
+      "method": "frames",
+      "audio": true,
+      "streams": [
+        {
+          "type": "video",
+          "codec": "vp9",
+          "width": 256,
+          "height": 256
+        },
+        {
+          "type": "audio",
+          "codec": "opus",
+          "channels": 2
+        }
+      ],
+      "duration": "0.520000"
+    },
+    {
+      "name": "film-realtime",
+      "file": "tests/results/film-realtime.webm",
+      "format": "webm",
+      "method": "realtime",
+      "audio": true,
+      "streams": [
+        {
+          "type": "video",
+          "codec": "vp8",
+          "width": 320,
+          "height": 180
+        },
+        {
+          "type": "audio",
+          "codec": "opus",
+          "channels": 2
+        }
+      ],
+      "duration": "0.558000"
+    },
+    {
+      "supported": false,
+      "error": "MP4 with AAC sound is not supported by this browser. Choose Auto / WebM, or turn off sound for a silent MP4."
+    },
+    {
+      "name": "film-mp4-silent",
+      "file": "tests/results/film-mp4-silent.mp4",
+      "format": "mp4",
+      "method": "frames",
+      "audio": false,
+      "streams": [
+        {
+          "type": "video",
+          "codec": "h264",
+          "width": 320,
+          "height": 180
+        }
+      ],
+      "duration": "0.500000"
+    }
+  ],
+  "previewClockSample": {
+    "t": 0.5508163265306123,
+    "a": 0.6001587301587301
+  },
+  "mobInvestigation": {
+    "auditedTypes": 59,
+    "candidateModelRecords": 64,
+    "newVerifiedRigBinaries": 0,
+    "usableNewMobs": 0,
+    "newRedistributionPermissionVerified": false,
+    "details": "MOBS.md"
+  },
+  "build": {
+    "file": "START-HERE.html",
+    "bytes": 8560296,
+    "sha256": "2d5bff69585f8756a0567c276010ab1ee1b717e74a3ba0936cad74d01fc21bee"
+  },
+  "qaNotes": [
+    "The regression groups ran in stages; focused API/film/export/offline suites were rerun after fixes. See FILMMAKING-REPORT.md for scope and limitations.",
+    "The offline group orchestrator timed out while offline-and-demo continued. Its saved report and completed 192-frame/no-error/no-network log were verified; offline-v2 was separately rerun with exit code 0.",
+    "tests/gemini.mjs targets a historical external-AI dialog already removed before this branch. It was not counted as a current passing regression.",
+    "QA ffmpeg/ffprobe and Chromium are test tools only, not app runtime dependencies.",
+    "Imported film video is picture-only; microphone hardware capture, AAC encoding, cross-browser coverage and 1080p/4K or long-film stress were not verified."
+  ]
+}

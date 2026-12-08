@@ -102,6 +102,6 @@ npm run build
 
 New block names and item choices work with the local validated command interpreter.
 
-## Mob geometry audit (21 November 2026)
+## Mob geometry audit (7 December 2026)
 
-See `MOBS.md` and `assets/mob-audit.json` for the per-mob source/geometry audit. The genuine combined `67.glb` static model is distinguished from caught-mob inventory graphics. No unverified anatomical rig was promoted to a usable mob. Reproduce with `python3 tools/audit-mobs.py`.
+See `MOBS.md`, `assets/mob-audit.json` and `assets/catalog-sources/bloxdtools-audit-2026-12-07.json` for the per-mob original-binary and public-page audit. The genuine combined `67.glb` static model is distinguished from caught-mob inventory graphics. No unverified anatomical rig was promoted to a usable mob. Reproduce with `python3 tools/audit-mobs.py`.

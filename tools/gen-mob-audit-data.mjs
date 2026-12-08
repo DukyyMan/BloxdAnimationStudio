@@ -34,8 +34,8 @@ const rows=audit.mobs.map(m=>{
   // Turn the raw audit verdicts into the reviewed, user-facing reason.
   const classes=geoms.map(g=>g.classification).filter(Boolean);
   const reason=!geoms.length
-    ?'No animatable original geometry is published for this mob.'
-    :`Official candidate geometry exists (${classes.join('; ')}) but has no verified anatomy or skeleton, so it cannot be rigged honestly.`;
+    ?'No animation-ready living-creature geometry was verified in the inspected sources.'
+    :`Official candidate geometry exists (${classes.join('; ')}) but has no verified anatomy or skeleton, so no animation-ready mob is offered.`;
   return {
     name:String(m.name).slice(0,60),
     variations,

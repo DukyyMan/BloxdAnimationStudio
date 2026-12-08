@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { normalizeLightConfig, attachLightRig, applyLightConfig, disposeLightRig, disposeLightsOf, updateLightsAtTime, flickerGain, LIGHT_PRESETS, MAX_EMITTER_LIGHTS } from '../lib/lights.js';
 import { normalizeMaterialSpec, applyMaterialSpec, restoreOriginalMaterials, materialOriginals, applyGlobalMaterialOverrides, materialOverrideEligible, resolveSpecTexture, specHasContent } from '../lib/scene-materials.js';
 import { normalizeAppearance, applyAppearance, appearanceSummary, SKIN_TINTS } from '../lib/character-look.js';
-import { migrateProject, PROJECT_VERSION } from '../lib/project-format.js';
+import { migrateProject, PROJECT_VERSION, SCENE_VERSION } from '../lib/project-format.js';
 import { MOB_AUDIT } from '../lib/mob-audit-data.js';
 
 let pass=0,fail=0;
@@ -105,7 +105,7 @@ ok(!MOB_AUDIT.mobs.some(m=>m.status!=='unavailable'),'no substitute or placehold
 
 // ── Feature 6/8 + persistence: v4 project format ────────────────────────────
 {
-  ok(PROJECT_VERSION===4,'project format version is 4');
+  ok(PROJECT_VERSION===5&&SCENE_VERSION===4,'v5 projects retain v4 scene payloads');
   const v3={format:'bloxd-studio',version:3,timeline:{duration:8},world:{blocks:[],size:18,seed:42},camera:{keys:[]},
     objects:[{name:'Bob',type:'character',transform:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},
       character:{pose:{offset:0,head:[0,0,0],body:[0,0,0],armR:[0,0,0],armL:[0,0,0],forearmR:[0,0,0],forearmL:[0,0,0],legR:[0,0,0],legL:[0,0,0],shinR:[0,0,0],shinL:[0,0,0]},keys:[],tool:'none',held:null,preset:'idle',live:false,manual:true,speed:1}}]};

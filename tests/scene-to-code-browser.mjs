@@ -11,7 +11,7 @@ const results={};
 const V=(fn,arg)=>page.evaluate(fn,arg);
 
 // 1. Build a test scene: blocks + rotations + scales, a character with pose
-//    keys, object keys, camera keys, sun keys, plus a tree (unscriptable) and
+//    keys, object keys, camera keys, sun keys, plus a particle emitter (reported unsupported) and
 //    terrain edits.
 const original=await V(async ()=>{
   const S=STUDIO;
@@ -34,6 +34,7 @@ const original=await V(async ()=>{
   S.camTrack.keys=[{time:0,position:[10,7,12],target:[0,1,0],fov:45},{time:4,position:[-8,6,10],target:[1,1,2],fov:50,ease:'linear'}];
   S.camTrack.rebuild();
   S.light.keys=[{time:0,azimuth:-38,elevation:42,intensity:3.1},{time:6,azimuth:80,elevation:20,intensity:1.5}];
+  S.addProp('particles',new S.THREE.Vector3(3,2,0),{ptype:'sparkle'});
   S.refreshAll();
   return {
     blocks:[{name:b1.name,transform:[...b1.root.position.toArray()],rotY:Math.PI/4,scale:1.5,keys:b1.keys}],
@@ -58,12 +59,12 @@ assert.ok(generated.code.includes('scene.addCharacter'),'character emitted');
 assert.ok(generated.code.includes('terrain.fill'),'terrain emitted');
 assert.ok(generated.code.includes('timeline.keyCamera'),'camera keys emitted');
 assert.ok(generated.code.includes('timeline.keySun'),'sun keys emitted');
-assert.ok(generated.code.includes('Add a marker')||generated.log.includes('not be rebuilt'),'the unscriptable tree is reported');
+assert.ok(generated.code.includes('Add a marker')||generated.log.includes('not be rebuilt'),'the unscriptable particle emitter is reported');
 assert.ok(generated.code.includes('Generate Code From Scene'),'code is marked as generated from the scene');
 // Deterministic: generate again into a scratch comparison (no confirm needed) and compare bytes.
 const second=await V(()=>STUDIO.code.compile? null: null);
 const code1=generated.code;
-await page.evaluate(()=>{window.__gen1=document.querySelector('#code-source').value;});
+await page.evaluate(()=>{window.__genCode=window.__gen1=document.querySelector('#code-source').value;});
 await page.evaluate(()=>{document.querySelector('#code-generate').click();});
 await page.waitForTimeout(200);
 const code2=await V(()=>document.querySelector('#code-source').value);
@@ -77,7 +78,7 @@ assert.ok(await V(()=>document.querySelector('#code-status').textContent.toLower
 await page.evaluate(()=>{document.querySelector('#code-validate').click();});
 await page.waitForTimeout(300);
 const validation=await V(()=>({status:document.querySelector('#code-status').textContent,applyEnabled:!document.querySelector('#code-apply').disabled,log:document.querySelector('#code-log').textContent}));
-assert.ok(validation.applyEnabled,'generated script validates and can be applied');
+assert.ok(validation.applyEnabled,'generated script validates and can be applied: '+validation.log);
 assert.ok(!/Line \d+/.test(validation.log),'no located errors in generated code');
 results.validation=validation.status;
 // 5. Round-trip: capture the full generated scene state, wipe to a fresh scene, run the code there.

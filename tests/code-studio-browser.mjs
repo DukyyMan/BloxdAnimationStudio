@@ -1,3 +1,4 @@
+import {activeSceneData} from './project-fixture.mjs';
 // Real-browser coverage for the code editor: scripts must produce ordinary,
 // manually editable scene objects, terrain, camera keys and animated lighting.
 import {launch,boot} from './browser.mjs';
@@ -86,8 +87,8 @@ try{
   const promise=page.waitForEvent('download',{timeout:90000});
   await page.locator('#save-project').click();
   const d=await promise,file=path.join(out,'code-generated-scene.bloxd.json');await d.saveAs(file);
-  const saved=JSON.parse(fs.readFileSync(file,'utf8'));
-  check('saved project contains the generated mesh and animated sun',saved.objects.some(o=>o.type==='mesh')&&saved.light.keys.length===2&&saved.timeline.fps===24);
+  const saved=JSON.parse(fs.readFileSync(file,'utf8')),savedScene=activeSceneData(saved);
+  check('saved project contains the generated mesh and animated sun',saved.version===5&&savedScene.objects.some(o=>o.type==='mesh')&&savedScene.light.keys.length===2&&savedScene.timeline.fps===24);
   await page.evaluate(data=>STUDIO.loadProject(data),saved);
   check('generated scene reloads with its mesh and sun animation',await get(()=>STUDIO.objects.some(o=>o.type==='mesh')&&STUDIO.light.keys.length===2));
 

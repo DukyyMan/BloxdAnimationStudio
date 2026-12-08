@@ -67,7 +67,7 @@ const combined=run(`async function main(api) {
  scene.addMesh(a, { id: "combo" });
 }`);
 const combo=combined.result.next.objects.find(o=>o.options.scriptId==='combo');
-assert.equal(combo.options.parts.length,2,'combine merges parts');
+assert.equal(combo.options.parts.length,3,'clone copies one part; combine adds both cloned and added parts');
 assert.equal(combo.options.parts[0].color,'#ff0000','edit mutates a part');
 
 // ── Terrain generation ──
@@ -89,7 +89,7 @@ const staged=run(`async function main(api) {
  scene.attach(rock, scene.get("hero:rightArm"), { position: { x: 0, y: -.4, z: 0 } });
 }`);
 const rockRec=staged.result.next.objects.find(o=>o.options.scriptId==='rock');
-assert.deepEqual(rockRec.transform.position,[2,1,3]);
+assert.deepEqual(rockRec.transform.position,[0,-.4,0],'attachment offset is the actual local transform, not stale world coordinates');
 assert.equal(rockRec.options.material.color,'#3366ff');
 assert.equal(rockRec.options.material.metalness,.8);
 assert.equal(rockRec.options.attach.parent,staged.result.next.objects.find(o=>o.options.scriptId==='hero').id);
@@ -172,9 +172,9 @@ const issues=body=>{try{run(`async function main(api) {\n${body}\n}`);}catch(e){
 let problems=issues('api.scene.get("absent"); api.scene.get("other");\napi.timeline.setFPS(0);\napi.timeline.setInterpolation("fast");');
 assert.deepEqual(problems.map(e=>[e.line,e.command]),[[2,undefined],[2,undefined],[3,1],[4,2]]);
 assert.ok(problems[0].column<problems[1].column);
-problems=issues('api.timeline.keyCamera({time:2,fov:1});\napi.timeline.keyCamera({time:3,fov:500});');
+problems=issues('api.timeline.keyCamera({time:2,fov:0});\napi.timeline.keyCamera({time:3,fov:500});');
 assert.deepEqual(problems.map(e=>[e.line,e.command]),[[2,1],[3,1]]);
-assert.equal(issues('api.timeline.setDuration(65);')[0].line,2);
+assert.equal(issues('api.timeline.setDuration(7201);')[0].line,2);
 assert.equal(issues('api.terrain.fill({\nfrom:{}, to:{}, blockName:"absent"\n});')[0].endLine,4);
 assert.throws(()=>run(' '.repeat(64001)),e=>!e.line,'no invented source line for size limit');
 assert.equal(issues('const a = ;')[0].category,'Syntax');
