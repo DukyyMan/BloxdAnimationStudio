@@ -83,10 +83,16 @@ Top visual tracks appear above lower tracks; on one lane, later-starting overlap
 - Hard cuts.
 - Cross dissolve/fade transparency. The **Dissolve** shortcut overlaps an incoming shot with its predecessor on that track. Without another visible shot below it, the fade reveals the production background.
 - Fade from/to black or white.
-- Left-to-right wipes.
+- Left-to-right wipes, zoom in/out, slide left/right and flash.
 - Opacity, brightness, contrast, saturation, exposure in stops, tint/strength and blur. Natural/reset, warm, monochrome and soft presets fill in these same parameters.
 
 These are composited pixels in preview and export, not just timeline labels. Canvas-filter support is required for color/blur effects; an unsupported browser gets an explicit error rather than silently losing effects. There are no LUTs, masks, chroma key, audio EQ or effect keyframes.
+
+## Project formats and composition guides (v5.2)
+
+Project Settings stores a named Landscape (16:9), Portrait (9:16), Square (1:1), Ultrawide (21:9) or Custom format and its dimensions. Common options include 1280×720, 1920×1080, 3840×2160, 1080×1920, 2160×3840, 1080×1080 and 2560×1080. Export dimensions can follow project output or remain independently selected. Existing project files without aspect metadata infer it from their stored width/height.
+
+Changing output aspect updates the scene projection ratio but does not move the camera, detect a subject or rewrite camera keys. Preserve and inspect your keyframes; manually adjust framing where needed (portrait can crop a landscape composition). Center, rule-of-thirds and safe-area guides are available on the Video Editor preview and are never drawn into final output. These guides are visual aids, not camera automation.
 
 ## Export
 
@@ -95,8 +101,8 @@ Open **Video Editor → Export film**. This is different from the original singl
 - **Auto:** real MP4/H.264 when the requested video/audio combination is supported; otherwise WebM/VP9 or VP8 with Opus sound.
 - Explicit MP4 reports an actionable error if H.264 or requested AAC sound is unavailable. It never changes an extension to disguise WebM or silently drops requested sound.
 - Native WebCodecs renders each frame with exact timestamps, irrespective of how long rendering takes. A MediaRecorder compatibility path is available when native encoders are not; it runs in real time, can drop frames on weak hardware, and must remain in a visible tab. A hidden tab cancels that path.
-- Landscape 720p/1080p, vertical, square, custom and demanding 1440p/4K presets are provided. GPU limits, even dimensions, codec support, FPS, bitrate and estimated file memory are checked. Availability is not a promise of smooth or successful 4K rendering on every GPU.
-- Output includes the complete visible stack plus unmuted/solo-selected audio. Source cameras are reframed for the chosen aspect; imported picture is fitted without stretching. Preview resolution does not reduce export resolution.
+- Landscape 720p/1080p, vertical, square, ultrawide, custom and demanding landscape/portrait 4K presets are provided. GPU limits, even dimensions, codec support, FPS, bitrate and estimated file memory are checked. Availability is not a promise of smooth or successful 4K rendering on every GPU.
+- Output includes the complete visible stack plus unmuted/solo-selected audio. Camera projection uses the chosen output aspect, but camera placement is not automatically reframed; imported picture is fitted without stretching. Preview resolution does not reduce export resolution.
 - Progress, cancellation and render errors are visible. Cancelling/failing preserves the previous successful video, not a partial file. Use the player and explicit Download link to keep the result.
 
 **Verified here:** 720p stereo WebM, changing three-scene composite, measured cue sync, silent H.264 MP4, smaller vertical/square outputs and the forced MediaRecorder/WebM fallback. AAC encoding was unavailable. High-resolution stress, mobile/Safari/Firefox and long-film performance are not verified; see the report.
