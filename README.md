@@ -1,8 +1,17 @@
-# Bloxd Studio Plus 5.0
+# Bloxd Studio Plus 5.2
 
-A local, browser-based Bloxd animation **and filmmaking** studio. Version 5 extends this repository's existing editor with independent scenes, a multitrack film editor, local audiovisual export and scripting API 5.0. Bob, the Maple clearing demo, the original animation/camera timeline, terrain tools, groups, materials, imports, Custom Mesh Editor and single-scene export are retained.
+A local, browser-based Bloxd animation **and filmmaking** studio. Version 5.2 improves production aspect/resolution settings, preview composition guides, film transitions and the integrated portable Thumbnail Studio while retaining the existing 3D animation, multiscene film editor, local audiovisual export and scripting API 5.0. See [the v5.2 implementation report](V5.2-REPORT.md) for tested scope and limitations.
 
 **Working-branch review build — not merged, published or deployed.** The public website below does not automatically include these changes.
+
+## New in 5.2 — production formats and Thumbnail Studio
+
+- **Project format:** landscape 16:9, portrait 9:16, square 1:1, ultrawide 21:9 and custom output dimensions, with Full HD, 4K, portrait 4K and other presets. Settings are saved in the existing project film record and mirrored into the default export size until an independent export size is selected.
+- **Composition guides:** center, thirds and safe-area guides are visible only in the Video Editor preview. They are never drawn into the export. Changing aspect preserves camera keys; inspect the composition and manually adjust camera keyframes where required.
+- **Thumbnail Studio:** editable image/text/shape layers; layer reorder, duplicate, rename, hide and lock; transform, typography, outlines/shadow, non-destructive image masks, basic image adjustments, canvas sizing/background, local and portable `.bthumb.json` save/open, PNG and adjustable-quality JPEG export.
+- **Film transitions:** functional zoom, slide and flash transitions augment cuts, dissolves, black/white fades and wipes.
+- **Version/data compatibility:** older v5 film projects infer their aspect from stored pixel dimensions. Existing project files remain JSON-compatible and no scene camera keys are rewritten.
+- **Scope:** graph editor, independent multi-camera system, auto camera reframing, advanced selection/paint and thumbnail projects embedded into the main production remain unimplemented. Read [the update report](V5.2-REPORT.md) and [Thumbnail Studio guide](THUMBNAIL-STUDIO.md) for full details.
 
 ## New in 5.0 — from scenes to a finished film
 
@@ -22,7 +31,7 @@ A local, browser-based Bloxd animation **and filmmaking** studio. Version 5 exte
 - [Actual scripting API and scene-to-code limitations](CODE-EDITOR.md)
 - [Authentic mob/source/license audit](MOBS.md)
 
-The built-in **Project → Changelog** lists 5.0 as in progress on the review branch. The older release notes below are historical; the guide above describes current behavior.
+The built-in **Project → Changelog** lists 5.2 as in progress on this review branch. The public GitHub Pages site is not updated by this branch; no publish or deploy occurred.
 
 ## 4.3 — timeline repair, camera visibility, multi-object editing and scene-to-code
 
@@ -123,7 +132,7 @@ jobs:
 
 ## Open it locally
 
-Double-click **START-HERE.html** in Chrome, Edge or another modern desktop WebGL browser. The separately supplied **Bloxd-Studio-5.0.html** and **Bloxd-Studio.html** are identical. Manual editing assets/libraries are embedded; no install, account, CDN or internet connection is needed for the editor itself.
+Double-click **START-HERE.html** in Chrome, Edge or another modern desktop WebGL browser. The separately generated **Bloxd-Studio-5.2.html** and **Bloxd-Studio.html** are identical after `npm run build`. Manual editing assets/libraries are embedded; no install, account, CDN or internet connection is needed for the editor itself.
 
 The live preview also works. The embedded file viewer may block downloads: **download the HTML and open it in a browser to export or save projects**. Idle autosave recovery is local to the current browser/origin; download a project JSON before closing for a portable backup.
 
